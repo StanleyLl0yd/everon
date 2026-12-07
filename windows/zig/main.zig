@@ -134,7 +134,13 @@ const App = struct {
         if (expired) self.notify(.NotifyTimerExpired);
     }
     fn expire(self: *App) bool {
-        if (!self.settings.enabled or !self.settings.timer.expired()) return false;
+        if (!self.settings.enabled or self.settings.timer.mode == .indefinite) return false;
+        if (self.settings.timer.end_utc == 0) {
+            self.disable(false);
+            self.warn(.ErrorTimerState);
+            return true;
+        }
+        if (!self.settings.timer.expired()) return false;
         self.disable(true);
         return true;
     }
@@ -298,9 +304,15 @@ fn proc(hwnd: H,msg: u32,wp: usize,lp: isize) callconv(.c) isize {
     }
     switch (msg) {
         tr.message => {
+            if (app.expire()) app.apply(true) else app.refresh();
             const event = a.low(@bitCast(lp));
             if (event == 0x205 or event == 0x7b) {
-                if (!app.modal) app.command(app.tray.menu(app.settings,app.paused,app.power.display));
+                if (!app.modal) {
+                    app.modal = true;
+                    const selected = app.tray.menu(app.settings,app.paused,app.power.display);
+                    app.modal = false;
+                    if (!app.closing) app.command(selected);
+                }
             } else if (event == 0x202 or event == 0x400 or event == 0x401) app.showSettings();
             return 0;
         },

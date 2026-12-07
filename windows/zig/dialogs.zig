@@ -182,7 +182,8 @@ fn init(hwnd: H, state: *State) void {
         .duration => {
             title(hwnd, lang, .QuickDurationTitle);
             tx(hwnd, 1030, lang, .QuickDurationLabel);
-            _ = a.SetDlgItemInt(hwnd, 1031, state.settings.timer.duration_minutes, 0);
+            const minutes = if (state.settings.timer.mode == .duration) state.settings.timer.duration_minutes else 60;
+            _ = a.SetDlgItemInt(hwnd, 1031, minutes, 0);
         },
         .until => {
             title(hwnd, lang, .QuickUntilTitle);

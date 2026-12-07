@@ -7,6 +7,7 @@ on:
       - 'windows/zig/**'
       - '.github/workflows/zig-migration.yml'
       - 'scripts/inspect-zig-candidates.ps1'
+      - 'scripts/measure-zig-runtime.ps1'
   workflow_dispatch:
 
 permissions:
@@ -20,7 +21,7 @@ jobs:
   native-tests:
     name: Zig Windows x64 native tests
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -86,6 +87,9 @@ jobs:
       - name: Inspect PE and compare baseline
         shell: pwsh
         run: ./scripts/inspect-zig-candidates.ps1
+      - name: Measure native process runtime (when shell is available)
+        shell: pwsh
+        run: ./scripts/measure-zig-runtime.ps1
       - name: Upload non-release evidence and candidates
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

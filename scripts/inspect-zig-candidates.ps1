@@ -18,6 +18,23 @@ $files = @([pscustomobject]@{ Mode = 'C++'; Path = $Baseline })
 foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast')) {
     $files += [pscustomobject]@{ Mode = $mode; Path = "$CandidateDir/Everon-$mode.exe" }
 }
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class EveronResourceProbe {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    public static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    public static extern IntPtr FindResourceW(IntPtr module, IntPtr name, IntPtr type);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    public static extern uint SizeofResource(IntPtr module, IntPtr resource);
+    [DllImport("kernel32.dll")] public static extern bool FreeLibrary(IntPtr module);
+    public static uint Size(IntPtr module, int type, int name) {
+        var resource = FindResourceW(module, new IntPtr(name), new IntPtr(type));
+        return resource == IntPtr.Zero ? 0 : SizeofResource(module, resource);
+    }
+}
+'@
 $rows = @()
 $failures = @()
 $baselineVersion = (Get-Item $Baseline).VersionInfo
@@ -48,8 +65,17 @@ foreach ($entry in $files) {
     $dpi = $manifest.SelectSingleNode("//*[local-name()='dpiAwareness']")
     $controls = $manifest.SelectSingleNode("//*[local-name()='assemblyIdentity' and @name='Microsoft.Windows.Common-Controls']")
     $version = (Get-Item $file).VersionInfo
+    $module = [EveronResourceProbe]::LoadLibraryExW($file,[IntPtr]::Zero,0x22)
+    if ($module -eq [IntPtr]::Zero) { throw "Could not map resources: $mode" }
+    try {
+        $resources = [ordered]@{}
+        foreach ($id in 102..105) { $resources["dialog$id"] = [EveronResourceProbe]::Size($module,5,$id) }
+        $resources['icon101'] = [EveronResourceProbe]::Size($module,14,101)
+        if (0 -in @($resources.Values)) { $failures += "Missing required icon/dialog resource: $mode" }
+    } finally { [void][EveronResourceProbe]::FreeLibrary($module) }
     $row = [ordered]@{
         mode = $mode
+        resourceSizes = $resources
         bytes = $bytes.Length
         sha256 = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
         machine = ('0x{0:X4}' -f $machine)
