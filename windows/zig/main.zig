@@ -55,13 +55,16 @@ const deadline_timer = 2;
 const refresh_timer = 3;
 const retry_timer = 4;
 const show_message = 0x8002;
-const key_errors = [_][:0]const u16{
+const key_errors = blk: {
+    @setEvalBranchQuota(100000);
+    break :blk [_][:0]const u16{
     w("Periodic key input failed. Everon will keep preventing sleep without synthetic key presses."),
     w("Не удалось отправить периодическое нажатие клавиши. Everon продолжит предотвращать сон без эмуляции клавиш."),
     w("L'envoi périodique de la touche a échoué. Everon continuera d'empêcher la veille sans frappe synthétique."),
     w("Das periodische Tastensignal ist fehlgeschlagen. Everon verhindert den Ruhezustand weiterhin ohne simulierte Tastendrücke."),
     w("L'invio periodico del tasto non è riuscito. Everon continuerà a impedire la sospensione senza pressioni simulate."),
     w("Falló el envío periódico de la tecla. Everon seguirá evitando la suspensión sin pulsaciones simuladas."),
+    };
 };
 const App = struct {
     instance: H = null,
