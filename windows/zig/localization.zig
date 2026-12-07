@@ -70,7 +70,9 @@ pub const StringID = enum {
 };
 const names = [_][:0]const u16{ w("English"), w("Русский"), w("Français"), w("Deutsch"), w("Italiano"), w("Español") };
 const codes = [_][:0]const u16{ w("en"), w("ru"), w("fr"), w("de"), w("it"), w("es") };
-const strings = [64][6][:0]const u16{
+const strings = blk: {
+    @setEvalBranchQuota(1000000);
+    break :blk [64][6][:0]const u16{
     .{ w("Enable"), w("Включить"), w("Activer"), w("Aktivieren"), w("Attiva"), w("Activar") },
     .{ w("Disable"), w("Отключить"), w("Désactiver"), w("Deaktivieren"), w("Disattiva"), w("Desactivar") },
     .{ w("Settings"), w("Настройки"), w("Paramètres"), w("Einstellungen"), w("Impostazioni"), w("Configuración") },
@@ -135,6 +137,7 @@ const strings = [64][6][:0]const u16{
     .{ w("Failed to create tray icon.\nThe application may not function correctly."), w("Не удалось создать иконку в трее.\nПриложение может работать некорректно."), w("Impossible de créer l'icône de la barre d'état.\nL'application peut ne pas fonctionner correctement."), w("Tray-Symbol konnte nicht erstellt werden.\nDie Anwendung funktioniert möglicherweise nicht korrekt."), w("Impossibile creare l'icona nella barra.\nL'applicazione potrebbe non funzionare correttamente."), w("No se pudo crear el icono de la bandeja.\nLa aplicación puede no funcionar correctamente.") },
     .{ w("Everon is already running.\nCheck the system tray for the icon."), w("Everon уже запущен.\nПроверьте системный трей."), w("Everon est déjà en cours d'exécution.\nVérifiez la barre d'état système."), w("Everon läuft bereits.\nÜberprüfen Sie die Taskleiste."), w("Everon è già in esecuzione.\nControlla la barra di sistema."), w("Everon ya está en ejecución.\nRevisa la bandeja del sistema.") },
     .{ w("Everon"), w("Everon"), w("Everon"), w("Everon"), w("Everon"), w("Everon") },
+    };
 };
 
 extern "kernel32" fn GetUserDefaultUILanguage() callconv(.c) u16;
