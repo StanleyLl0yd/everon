@@ -85,8 +85,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Safety probe build failed' }
           $PSNativeCommandUseErrorActionPreference = $false
           $results = [ordered]@{}
-          $zigEnv = zig env | ConvertFrom-Json
-          $debugSource = Join-Path $zigEnv.std_dir 'debug.zig'
+          $debugSource = Join-Path $env:RUNNER_TEMP 'zig-x86_64-windows-0.17.1/lib/std/debug.zig'
           if (Test-Path $debugSource) { Select-String -Path $debugSource -Pattern 'simple_panic|exit\(3\)' -Context 2,5 | Tee-Object zig-evidence/panic-source.txt }
           try {
             foreach ($value in @('ok','panic','bounds','overflow')) {

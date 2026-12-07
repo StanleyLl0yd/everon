@@ -184,8 +184,8 @@ const App = struct {
         if (was_enabled) self.settings.timer.clearDeadline() else self.settings.timer.start();
         self.settings.dirty = true;
         self.key_failed = false;
-        self.save();
         self.apply(true);
+        self.save();
         if (self.settings.notify_toggle) self.notify(if (self.settings.enabled) .NotifyEnabled else .NotifyDisabled);
     }
     fn quick(self: *App, minutes: ?u32, until: bool) void {

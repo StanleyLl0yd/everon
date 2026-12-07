@@ -30,6 +30,10 @@ public static class EveronRuntimeProbe {
     [DllImport("user32.dll", ExactSpelling=true)] public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll", ExactSpelling=true)] public static extern bool PostMessageW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr window, int id);
+    [DllImport("user32.dll")] public static extern uint GetDlgItemInt(IntPtr window, int id, out int translated, bool signedValue);
+    [DllImport("user32.dll")] public static extern bool SetDlgItemInt(IntPtr window, int id, uint value, bool signedValue);
+    [DllImport("user32.dll")] public static extern uint IsDlgButtonChecked(IntPtr window, int id);
     [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref Identifier id, out Rect rect);
     public static bool OwnWindow(IntPtr window, int pid) {
         uint actual;
@@ -41,6 +45,13 @@ public static class EveronRuntimeProbe {
         if (popup != IntPtr.Zero && popup != window && IsWindowVisible(popup)) return false;
         UIntPtr result;
         return SendMessageTimeoutW(window,0,UIntPtr.Zero,IntPtr.Zero,0x22,100,out result) != IntPtr.Zero;
+    }
+    public static IntPtr SettingsDialog(IntPtr window, int pid) {
+        var popup = GetLastActivePopup(window);
+        if (popup == window || !OwnWindow(popup,pid) || !IsWindowVisible(popup)) return IntPtr.Zero;
+        if (GetDlgItem(popup,1005) == IntPtr.Zero || GetDlgItem(popup,1001) == IntPtr.Zero ||
+            GetDlgItem(popup,1017) == IntPtr.Zero) return IntPtr.Zero;
+        return popup;
     }
     public static int TrayResult(IntPtr window) {
         var id = new Identifier { Size=(uint)Marshal.SizeOf(typeof(Identifier)), Window=window, Id=1,
@@ -71,7 +82,68 @@ foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast','CompactSafe')) {
     }
     $files += [pscustomobject]@{ mode=$mode; path="$CandidateDir/Everon-$mode.exe" }
 }
+function Wait-OwnedSettings($process, [IntPtr]$window) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($process.HasExited) { throw 'Application exited while opening settings' }
+        $dialog = [EveronRuntimeProbe]::SettingsDialog($window,$process.Id)
+        if ($dialog -ne [IntPtr]::Zero) { return $dialog }
+        Start-Sleep -Milliseconds 20
+    } while ($clock.ElapsedMilliseconds -lt 5000)
+    throw 'Owned settings dialog not found'
+}
+function Wait-Responsive($process, [IntPtr]$window) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($process.HasExited) { throw 'Application exited while closing settings' }
+        if ([EveronRuntimeProbe]::Responsive($window,$process.Id)) { return }
+        Start-Sleep -Milliseconds 20
+    } while ($clock.ElapsedMilliseconds -lt 5000)
+    throw 'Main window not responsive after closing settings'
+}
+function Test-SettingsLifecycle($process, [IntPtr]$window, [string]$exe) {
+    # All messages target verified windows of the disposable test process.
+    if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id)) { throw 'Main window owner changed' }
+    $original = (Get-ItemProperty $key).PeriodSec
+    # A second instance must exit successfully and open settings on the first instance.
+    $second = [Diagnostics.Process]::new()
+    $second.StartInfo.FileName = $exe
+    $second.StartInfo.UseShellExecute = $false
+    $second.StartInfo.WorkingDirectory = Split-Path $exe
+    $startedSecond = $false
+    try {
+        $startedSecond = $second.Start()
+        if (-not $startedSecond -or -not $second.WaitForExit(10000) -or $second.ExitCode -ne 0) {
+            throw 'Second instance did not exit successfully'
+        }
+    } finally {
+        if ($startedSecond -and -not $second.HasExited) { $second.Kill(); $second.WaitForExit() }
+        $second.Dispose()
+    }
+    $dialog = Wait-OwnedSettings $process $window
+    $translated = 0
+    $period = [EveronRuntimeProbe]::GetDlgItemInt($dialog,1001,[ref]$translated,$false)
+    if ($translated -eq 0 -or $period -ne $original) { throw 'Persisted period not loaded in dialog' }
+    if ([EveronRuntimeProbe]::IsDlgButtonChecked($dialog,1015) -ne 1) { throw 'Indefinite mode not loaded' }
+    if (-not [EveronRuntimeProbe]::SetDlgItemInt($dialog,1001,71,$false)) { throw 'Cannot stage period' }
+    if (-not [EveronRuntimeProbe]::PostMessageW($dialog,0x111,[UIntPtr]2,[IntPtr]::Zero)) { throw 'Cannot cancel dialog' }
+    Wait-Responsive $process $window
+    if ((Get-ItemProperty $key).PeriodSec -ne $original) { throw 'Cancel modified persisted configuration' }
+    if (-not [EveronRuntimeProbe]::PostMessageW($window,0x8002,[UIntPtr]::Zero,[IntPtr]::Zero)) { throw 'Cannot reopen settings' }
+    $dialog = Wait-OwnedSettings $process $window
+    $translated = 0
+    if ([EveronRuntimeProbe]::GetDlgItemInt($dialog,1001,[ref]$translated,$false) -ne $original -or $translated -eq 0) {
+        throw 'Cancelled edit leaked into live settings'
+    }
+    if (-not [EveronRuntimeProbe]::SetDlgItemInt($dialog,1001,73,$false)) { throw 'Cannot stage accepted period' }
+    if (-not [EveronRuntimeProbe]::PostMessageW($dialog,0x111,[UIntPtr]1,[IntPtr]::Zero)) { throw 'Cannot accept dialog' }
+    Wait-Responsive $process $window
+    if ((Get-ItemProperty $key).PeriodSec -ne 73) { throw 'Accepted edit not persisted' }
+    return [ordered]@{ secondInstance='PASS'; cancel='PASS'; accept='PASS'; registry='PASS' }
+}
+
 $rows = @()
+$uiRows = @()
 $failures = @()
 try {
     if (-not $hadKey) { New-Item -Path $key | Out-Null }
@@ -84,6 +156,8 @@ try {
             foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications')) {
                 New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
             }
+            New-ItemProperty $key -Name PeriodSec -Value 59 -PropertyType DWord -Force | Out-Null
+            New-ItemProperty $key -Name Language -Value 'en' -PropertyType String -Force | Out-Null
             New-ItemProperty $key -Name Enabled -Value $enabled -PropertyType DWord -Force | Out-Null
             New-ItemProperty $key -Name Hotkey -Value '0,0,0' -PropertyType String -Force | Out-Null
             $process = [Diagnostics.Process]::new()
@@ -129,6 +203,11 @@ try {
                     threadCount=$process.Threads.Count
                     handleCount=$process.HandleCount
                 }
+                if ($enabled -eq 0 -and $entry.mode -in @('C++','ReleaseSafe')) {
+                    $uiResult = Test-SettingsLifecycle $process $window $exe
+                    $uiRows += [pscustomobject]@{ mode=$entry.mode; sha256=$row.sha256; checks=$uiResult }
+                    $uiRows[-1] | ConvertTo-Json -Depth 3 -Compress | Write-Host
+                }
                 if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
                     -not [EveronRuntimeProbe]::PostMessageW($window,0x10,[UIntPtr]::Zero,[IntPtr]::Zero)) {
                     throw 'Could not request graceful exit of owned window'
@@ -152,7 +231,7 @@ try {
 } finally {
     # Never remove the existing Tests subkey; only the disposable profile values.
     if (Test-Path $key) {
-        foreach ($name in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled','Hotkey')) {
+        foreach ($name in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled','Hotkey','PeriodSec','Language','AllowDisplayOnBattery','TimerDuration','TimerUntilTime','TimerStartTime','TimerEndUtc')) {
             if ($name -in @((Get-Item $key).GetValueNames())) { Remove-ItemProperty $key -Name $name }
         }
         if (-not $hadKey -and @(Get-ChildItem $key).Count -eq 0) { Remove-Item $key }
@@ -162,6 +241,7 @@ try {
         failures=$failures; os=$os; idleSeconds=$IdleSeconds
         note='Single observation per mode/state; responsive hidden main window, not tray-ready startup. Tray rectangle HRESULT separately recorded. Not cold startup, energy, wakeup or Windows 10/11 desktop evidence.'
         measurements=$rows
+        settingsLifecycle=$uiRows
     } | ConvertTo-Json -Depth 5 | Tee-Object -FilePath $report
 }
 
