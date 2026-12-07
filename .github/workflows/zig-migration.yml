@@ -39,5 +39,5 @@ jobs:
       - name: Test native behavior
         shell: pwsh
         run: |
-          zig test windows/zig/tests.zig -target x86_64-windows -O ReleaseSafe -lkernel32 -luser32
+          zig test windows/zig/tests.zig -target x86_64-windows -O ReleaseSafe -lkernel32 -luser32 -ladvapi32
           if ($LASTEXITCODE -ne 0) { throw 'Zig native tests failed' }
