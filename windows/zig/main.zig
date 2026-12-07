@@ -112,9 +112,10 @@ const App = struct {
             self.power_failed = false;
             self.cancel(retry_timer);
         } else {
-            if (!self.power_failed) self.warn(.ErrorPowerState);
+            const first_failure = !self.power_failed;
             self.power_failed = true;
             _ = self.set(retry_timer,30000);
+            if (first_failure) self.warn(.ErrorPowerState);
         }
     }
     fn refresh(self: *App) void { self.tray.refresh(self.settings,self.paused,self.power.display); }
@@ -130,6 +131,11 @@ const App = struct {
         self.settings.enabled = false;
         self.settings.timer.clearDeadline();
         self.settings.dirty = true;
+        self.armKey();
+        self.cancel(deadline_timer);
+        self.cancel(refresh_timer);
+        // Release sleep prevention before registry I/O or a modal warning.
+        self.powerUpdate();
         self.save();
         if (expired) self.notify(.NotifyTimerExpired);
     }

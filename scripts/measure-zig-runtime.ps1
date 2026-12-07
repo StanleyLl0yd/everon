@@ -29,7 +29,7 @@ public static class EveronRuntimeProbe {
     [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr window);
     [DllImport("user32.dll", ExactSpelling=true)] public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
-    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp);
+    [DllImport("user32.dll", ExactSpelling=true)] public static extern bool PostMessageW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp);
     [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref Identifier id, out Rect rect);
     public static bool OwnWindow(IntPtr window, int pid) {
         uint actual;
@@ -65,6 +65,10 @@ if ((Test-Path $run) -and 'Everon' -in @((Get-Item $run).GetValueNames())) { thr
 if ([EveronRuntimeProbe]::FindWindowW('EveronMainWindow','Everon') -ne [IntPtr]::Zero) { throw 'Existing Everon window' }
 $files = @([pscustomobject]@{ mode='C++'; path=$Baseline })
 foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast','CompactSafe')) {
+    if ($mode -eq 'CompactSafe' -and -not (Test-Path "$CandidateDir/Everon-CompactSafe.exe")) {
+        Write-Warning 'CompactSafe unavailable; continuing baseline comparisons'
+        continue
+    }
     $files += [pscustomobject]@{ mode=$mode; path="$CandidateDir/Everon-$mode.exe" }
 }
 $rows = @()

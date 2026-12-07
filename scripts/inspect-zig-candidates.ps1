@@ -16,6 +16,10 @@ $mt = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin/*/x
 if (-not $dumpbin -or -not $mt) { throw 'PE inspection tools not found' }
 $files = @([pscustomobject]@{ Mode = 'C++'; Path = $Baseline })
 foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast','CompactSafe')) {
+    if ($mode -eq 'CompactSafe' -and -not (Test-Path "$CandidateDir/Everon-CompactSafe.exe")) {
+        Write-Warning 'CompactSafe unavailable; continuing baseline comparisons'
+        continue
+    }
     $files += [pscustomobject]@{ Mode = $mode; Path = "$CandidateDir/Everon-$mode.exe" }
 }
 Add-Type -TypeDefinition @'

@@ -66,24 +66,42 @@ jobs:
             Get-FileHash $output -Algorithm SHA256
           }
       - name: Build experimental compact safe candidate
+        id: compact
+        continue-on-error: true
         shell: pwsh
         run: |
-          zig build-exe windows/zig/compact.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -fstack-check -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 "-femit-bin=zig-out/Everon-CompactSafe.exe"
+          zig build-exe windows/zig/compact.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 "-femit-bin=zig-out/Everon-CompactSafe.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Compact safe build failed' }
           Get-Item zig-out/Everon-CompactSafe.exe | Select-Object Name,Length
           Get-FileHash zig-out/Everon-CompactSafe.exe -Algorithm SHA256
-          zig build-exe windows/zig/safety_probe.zig -target x86_64-windows.win10 -O ReleaseSafe -fstack-check -lkernel32 "-femit-bin=zig-out/safety-probe.exe"
+      - name: Verify experimental safety checks
+        id: safety
+        if: steps.compact.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force zig-evidence | Out-Null
+          zig build-exe windows/zig/safety_probe.zig -target x86_64-windows.win10 -O ReleaseSafe -lkernel32 "-femit-bin=zig-out/safety-probe.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Safety probe build failed' }
           $PSNativeCommandUseErrorActionPreference = $false
-          $env:EVERON_SAFETY_PROBE = ''
-          & ./zig-out/safety-probe.exe
-          if ($LASTEXITCODE -ne 0) { throw 'Safety probe positive control failed' }
-          $env:EVERON_SAFETY_PROBE = 'abc'
-          & ./zig-out/safety-probe.exe
-          $code = $LASTEXITCODE
-          Remove-Item Env:EVERON_SAFETY_PROBE
-          "Bounds safety probe exit code: $code"
-          if ($code -notin @(-1073741795,-2147483645,-1073741819,-1073740791)) { throw 'Expected fail-fast exception from bounds check' }
+          $results = [ordered]@{}
+          try {
+            foreach ($value in @('ok','panic','bounds','overflow')) {
+              $env:EVERON_SAFETY_PROBE = $value
+              & ./zig-out/safety-probe.exe
+              $results[$value] = $LASTEXITCODE
+            }
+          } finally {
+            Remove-Item Env:EVERON_SAFETY_PROBE -ErrorAction SilentlyContinue
+            $results | ConvertTo-Json | Tee-Object zig-evidence/safety-probe.json
+          }
+          if ($results.ok -ne 0) { throw 'Safety probe positive control failed' }
+          # Illegal instruction or breakpoint: reject AV, generic nonzero exit,
+          # and any check that does not match explicit panic with the same handler.
+          if ($results.panic -notin @(-1073741795,-2147483645) -or
+              $results.bounds -ne $results.panic -or $results.overflow -ne $results.panic) {
+            throw 'Bounds/overflow checks did not produce the expected panic trap'
+          }
       - name: Build comparable C++ baseline
         shell: pwsh
         run: |
@@ -118,6 +136,10 @@ jobs:
       - name: Measure native process runtime (when shell is available)
         shell: pwsh
         run: ./scripts/measure-zig-runtime.ps1
+      - name: Report compact experiment failure after baseline evidence
+        if: always() && (steps.compact.outcome == 'failure' || steps.safety.outcome == 'failure')
+        shell: pwsh
+        run: throw 'Experimental CompactSafe build or safety proof failed'
       - name: Upload non-release evidence and candidates
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
