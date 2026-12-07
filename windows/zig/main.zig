@@ -205,8 +205,8 @@ const App = struct {
         self.settings.timer.start();
         self.settings.enabled = true;
         self.settings.dirty = true;
-        self.save();
         self.apply(true);
+        self.save();
         if (!was and self.settings.enabled and self.settings.notify_toggle) self.notify(.NotifyEnabled);
     }
     fn showSettings(self: *App) void {

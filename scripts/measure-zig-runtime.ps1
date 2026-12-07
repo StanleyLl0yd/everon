@@ -142,8 +142,112 @@ function Test-SettingsLifecycle($process, [IntPtr]$window, [string]$exe) {
     return [ordered]@{ secondInstance='PASS'; cancel='PASS'; accept='PASS'; registry='PASS' }
 }
 
+function Wait-OwnedMain($process) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($process.HasExited) { throw "Application exited before main window: $($process.ExitCode)" }
+        $window = [EveronRuntimeProbe]::FindWindowW('EveronMainWindow','Everon')
+        if ([EveronRuntimeProbe]::Responsive($window,$process.Id)) { return $window }
+        Start-Sleep -Milliseconds 20
+    } while ($clock.ElapsedMilliseconds -lt 10000)
+    throw 'Owned main window not responsive'
+}
+function Wait-PersistedExpiry($process) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($process.HasExited) { throw 'Application exited instead of expiring timer' }
+        $enabledValue = Get-ItemPropertyValue $key -Name Enabled
+        $deadlineValue = Get-ItemPropertyValue $key -Name TimerEndUtc
+        if ($enabledValue -eq 0 -and $deadlineValue -eq 0) { return }
+        Start-Sleep -Milliseconds 20
+    } while ($clock.ElapsedMilliseconds -lt 25000)
+    throw 'Timer expiry did not persist disabled state and clear UTC deadline'
+}
+function Test-TimerLifecycle([string]$exe) {
+    $result = @()
+    # Seed only the disposable profile; never change the system clock or send keys.
+    foreach ($scenario in @('expired-duration','expired-until','expiry-in-settings','restart-disabled')) {
+        if ([EveronRuntimeProbe]::FindWindowW('EveronMainWindow','Everon') -ne [IntPtr]::Zero) {
+            throw 'Unexpected existing main window before timer lifecycle test'
+        }
+        if ($scenario -ne 'restart-disabled') {
+            $timerMode = if ($scenario -eq 'expired-until') { 2 } else { 1 }
+            $deadline = if ($scenario -eq 'expiry-in-settings') {
+                [DateTime]::UtcNow.AddSeconds(15).ToFileTimeUtc()
+            } else {
+                [DateTime]::UtcNow.AddMinutes(-1).ToFileTimeUtc()
+            }
+            foreach ($value in @('VkKey','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications')) {
+                New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
+            }
+            New-ItemProperty $key -Name Hotkey -Value '0,0,0' -PropertyType String -Force | Out-Null
+            New-ItemProperty $key -Name Enabled -Value 1 -PropertyType DWord -Force | Out-Null
+            New-ItemProperty $key -Name TimerMode -Value $timerMode -PropertyType DWord -Force | Out-Null
+            New-ItemProperty $key -Name TimerDuration -Value 5 -PropertyType DWord -Force | Out-Null
+            New-ItemProperty $key -Name TimerEndUtc -Value $deadline -PropertyType QWord -Force | Out-Null
+        }
+        $process = [Diagnostics.Process]::new()
+        $process.StartInfo.FileName = $exe
+        $process.StartInfo.WorkingDirectory = Split-Path $exe
+        $process.StartInfo.UseShellExecute = $false
+        $started = $false
+        try {
+            $started = $process.Start()
+            if (-not $started) { throw 'Timer test process start failed' }
+            $window = Wait-OwnedMain $process
+            if ($scenario -eq 'expiry-in-settings') {
+                if ((Get-ItemPropertyValue $key -Name Enabled) -ne 1 -or
+                    (Get-ItemPropertyValue $key -Name TimerEndUtc) -ne $deadline) {
+                    throw 'Resumed duration was changed before its deadline'
+                }
+                if (-not [EveronRuntimeProbe]::PostMessageW($window,0x8002,[UIntPtr]::Zero,[IntPtr]::Zero)) {
+                    throw 'Cannot open settings during duration'
+                }
+                $dialog = Wait-OwnedSettings $process $window
+                if ((Get-ItemPropertyValue $key -Name Enabled) -ne 1) { throw 'Timer expired before modal test began' }
+                Wait-PersistedExpiry $process
+                if ([EveronRuntimeProbe]::SettingsDialog($window,$process.Id) -ne $dialog) {
+                    throw 'Settings dialog unexpectedly closed during expiry'
+                }
+                if (-not [EveronRuntimeProbe]::PostMessageW($dialog,0x111,[UIntPtr]1,[IntPtr]::Zero)) {
+                    throw 'Cannot accept settings after expiry'
+                }
+                Wait-Responsive $process $window
+                if ((Get-ItemPropertyValue $key -Name Enabled) -ne 0 -or
+                    (Get-ItemPropertyValue $key -Name TimerEndUtc) -ne 0) {
+                    throw 'Accepting stale settings resurrected an expired timer'
+                }
+            } elseif ($scenario -eq 'restart-disabled') {
+                Start-Sleep -Milliseconds 500
+                if ((Get-ItemPropertyValue $key -Name Enabled) -ne 0 -or
+                    (Get-ItemPropertyValue $key -Name TimerEndUtc) -ne 0) {
+                    throw 'Disabled timer resurrected on restart'
+                }
+            } else {
+                Wait-PersistedExpiry $process
+            }
+            if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
+                -not [EveronRuntimeProbe]::PostMessageW($window,0x10,[UIntPtr]::Zero,[IntPtr]::Zero)) {
+                throw 'Cannot close owned timer test window'
+            }
+            if (-not $process.WaitForExit(5000) -or $process.ExitCode -ne 0) { throw 'Timer test graceful exit failed' }
+            $result += [pscustomobject]@{ scenario=$scenario; status='PASS'; sha256=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() }
+            $result[-1] | ConvertTo-Json -Compress | Write-Host
+        } catch {
+            $result += [pscustomobject]@{ scenario=$scenario; status='FAIL'; reason=$_.Exception.Message }
+            $result[-1] | ConvertTo-Json -Compress | Write-Host
+            break
+        } finally {
+            if ($started -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+            $process.Dispose()
+        }
+    }
+    return $result
+}
+
 $rows = @()
 $uiRows = @()
+$timerRows = @()
 $failures = @()
 try {
     if (-not $hadKey) { New-Item -Path $key | Out-Null }
@@ -225,6 +329,12 @@ try {
             }
         }
     }
+    # Reuse the exact same staged ReleaseSafe executable, after timed measurements.
+    $timerExe = Join-Path $env:RUNNER_TEMP 'Everon-bench-ReleaseSafe/Everon.exe'
+    $timerRows = @(Test-TimerLifecycle $timerExe)
+    if ($timerRows.Count -ne 4 -or @($timerRows | Where-Object status -ne 'PASS').Count -ne 0) {
+        $failures += [pscustomobject]@{ mode='ReleaseSafe'; reason='Native timer lifecycle failed; see timerLifecycle' }
+    }
 } catch {
     $failures += [pscustomobject]@{ mode='harness'; reason=$_.Exception.Message }
     throw
@@ -242,6 +352,7 @@ try {
         note='Single observation per mode/state; responsive hidden main window, not tray-ready startup. Tray rectangle HRESULT separately recorded. Not cold startup, energy, wakeup or Windows 10/11 desktop evidence.'
         measurements=$rows
         settingsLifecycle=$uiRows
+        timerLifecycle=$timerRows
     } | ConvertTo-Json -Depth 5 | Tee-Object -FilePath $report
 }
 
