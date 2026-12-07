@@ -6,6 +6,7 @@ on:
     paths:
       - 'windows/zig/**'
       - '.github/workflows/zig-migration.yml'
+      - 'scripts/inspect-zig-candidates.ps1'
   workflow_dispatch:
 
 permissions:
@@ -39,8 +40,10 @@ jobs:
       - name: Test native behavior
         shell: pwsh
         run: |
-          zig test windows/zig/tests.zig -target x86_64-windows -O ReleaseSafe -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32
-          if ($LASTEXITCODE -ne 0) { throw 'Zig native tests failed' }
+          foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast')) {
+            zig test windows/zig/tests.zig -target x86_64-windows.win10 -O $mode -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32
+            if ($LASTEXITCODE -ne 0) { throw "Zig native tests failed: $mode" }
+          }
       - name: Build native Windows executable candidates
         shell: pwsh
         run: |
@@ -52,3 +55,34 @@ jobs:
             Get-Item $output | Select-Object Name,Length
             Get-FileHash $output -Algorithm SHA256
           }
+      - name: Build comparable C++ baseline
+        shell: pwsh
+        run: |
+          cmake -S . -B build-baseline -A x64 -T v143 -DBUILD_TESTING=OFF -DEVERON_WARNINGS_AS_ERRORS=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline configure failed' }
+          cmake --build build-baseline --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline build failed' }
+      - name: Probe stack protector without libc
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          New-Item -ItemType Directory -Force zig-evidence | Out-Null
+          zig build-exe --help | Select-String 'stack|control.flow|cet|guard' | Tee-Object zig-evidence/compiler-options.txt
+          zig build-exe windows/zig/main.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -fstack-protector -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 -femit-bin=zig-out/stack-probe.exe 2>&1 | Tee-Object zig-evidence/stack-probe.txt
+          $code = $LASTEXITCODE
+          "stack protector probe exit code: $code" | Tee-Object -Append zig-evidence/stack-probe.txt
+          exit 0
+      - name: Inspect PE and compare baseline
+        shell: pwsh
+        run: ./scripts/inspect-zig-candidates.ps1
+      - name: Upload non-release evidence and candidates
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Everon-Zig-migration-evidence
+          path: |
+            zig-evidence/
+            zig-out/Everon-*.exe
+            build-baseline/Release/Everon.exe
+          if-no-files-found: warn
+          retention-days: 7
