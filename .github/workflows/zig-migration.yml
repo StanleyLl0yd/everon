@@ -21,7 +21,7 @@ jobs:
   native-tests:
     name: Zig Windows x64 native tests
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -65,6 +65,25 @@ jobs:
             Get-Item $output | Select-Object Name,Length
             Get-FileHash $output -Algorithm SHA256
           }
+      - name: Build experimental compact safe candidate
+        shell: pwsh
+        run: |
+          zig build-exe windows/zig/compact.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -fstack-check -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 "-femit-bin=zig-out/Everon-CompactSafe.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Compact safe build failed' }
+          Get-Item zig-out/Everon-CompactSafe.exe | Select-Object Name,Length
+          Get-FileHash zig-out/Everon-CompactSafe.exe -Algorithm SHA256
+          zig build-exe windows/zig/safety_probe.zig -target x86_64-windows.win10 -O ReleaseSafe -fstack-check -lkernel32 "-femit-bin=zig-out/safety-probe.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Safety probe build failed' }
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:EVERON_SAFETY_PROBE = ''
+          & ./zig-out/safety-probe.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Safety probe positive control failed' }
+          $env:EVERON_SAFETY_PROBE = 'abc'
+          & ./zig-out/safety-probe.exe
+          $code = $LASTEXITCODE
+          Remove-Item Env:EVERON_SAFETY_PROBE
+          "Bounds safety probe exit code: $code"
+          if ($code -notin @(-1073741795,-2147483645,-1073741819,-1073740791)) { throw 'Expected fail-fast exception from bounds check' }
       - name: Build comparable C++ baseline
         shell: pwsh
         run: |

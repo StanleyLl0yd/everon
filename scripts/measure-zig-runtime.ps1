@@ -23,7 +23,11 @@ public static class EveronRuntimeProbe {
     [StructLayout(LayoutKind.Sequential)]
     public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string name);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)] public static extern IntPtr FindWindowW(string cls, string name);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr window);
+    [DllImport("user32.dll", ExactSpelling=true)] public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp);
     [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref Identifier id, out Rect rect);
@@ -31,11 +35,18 @@ public static class EveronRuntimeProbe {
         uint actual;
         return window != IntPtr.Zero && GetWindowThreadProcessId(window, out actual) != 0 && actual == pid;
     }
-    public static bool TrayReady(IntPtr window) {
+    public static bool Responsive(IntPtr window, int pid) {
+        if (!OwnWindow(window,pid) || !IsWindowEnabled(window)) return false;
+        var popup = GetLastActivePopup(window);
+        if (popup != IntPtr.Zero && popup != window && IsWindowVisible(popup)) return false;
+        UIntPtr result;
+        return SendMessageTimeoutW(window,0,UIntPtr.Zero,IntPtr.Zero,0x22,100,out result) != IntPtr.Zero;
+    }
+    public static int TrayResult(IntPtr window) {
         var id = new Identifier { Size=(uint)Marshal.SizeOf(typeof(Identifier)), Window=window, Id=1,
             Guid=new Guid("8b5e6f7a-6d8a-4a0c-9d2e-4f7d7a511c10") };
         Rect rect;
-        return Shell_NotifyIconGetRect(ref id, out rect) == 0;
+        return Shell_NotifyIconGetRect(ref id, out rect);
     }
 }
 '@
@@ -51,9 +62,9 @@ $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $hadKey = Test-Path $key
 if ($hadKey -and @((Get-Item $key).GetValueNames()).Count -ne 0) { throw 'Existing Everon configuration; refusing to alter it' }
 if ((Test-Path $run) -and 'Everon' -in @((Get-Item $run).GetValueNames())) { throw 'Existing Everon autostart' }
-if ([EveronRuntimeProbe]::FindWindowW('EveronMainWindow',$null) -ne [IntPtr]::Zero) { throw 'Existing Everon window' }
+if ([EveronRuntimeProbe]::FindWindowW('EveronMainWindow','Everon') -ne [IntPtr]::Zero) { throw 'Existing Everon window' }
 $files = @([pscustomobject]@{ mode='C++'; path=$Baseline })
-foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast')) {
+foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast','CompactSafe')) {
     $files += [pscustomobject]@{ mode=$mode; path="$CandidateDir/Everon-$mode.exe" }
 }
 $rows = @()
@@ -83,15 +94,17 @@ try {
                 if (-not $started) { throw 'Process start failed' }
                 do {
                     if ($process.HasExited) { throw "Everon exited before tray startup: $($process.ExitCode)" }
-                    $window = [EveronRuntimeProbe]::FindWindowW('EveronMainWindow',$null)
-                    if ([EveronRuntimeProbe]::OwnWindow($window,$process.Id) -and
-                        [EveronRuntimeProbe]::TrayReady($window)) { break }
+                    $window = [EveronRuntimeProbe]::FindWindowW('EveronMainWindow','Everon')
+                    if ([EveronRuntimeProbe]::Responsive($window,$process.Id)) { break }
                     Start-Sleep -Milliseconds 10
                 } while ($clock.ElapsedMilliseconds -lt 10000)
-                if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
-                    -not [EveronRuntimeProbe]::TrayReady($window)) { throw 'Tray readiness timeout' }
+                if (-not [EveronRuntimeProbe]::Responsive($window,$process.Id)) {
+                    throw "Responsive main window timeout: $($entry.mode), enabled=$enabled, hwnd=$window"
+                }
                 $startup = $clock.Elapsed.TotalMilliseconds
                 Start-Sleep -Seconds 2
+                if (-not [EveronRuntimeProbe]::Responsive($window,$process.Id)) { throw 'Main window not responsive after startup' }
+                $trayResult = [EveronRuntimeProbe]::TrayResult($window)
                 $process.Refresh()
                 $cpuStart = $process.TotalProcessorTime.TotalMilliseconds
                 $idleClock = [Diagnostics.Stopwatch]::StartNew()
@@ -102,7 +115,9 @@ try {
                 $row = [ordered]@{
                     mode=$entry.mode; enabled=[bool]$enabled
                     sha256=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-                    startupToTrayMs=[math]::Round($startup,2)
+                    startupToResponsiveWindowMs=[math]::Round($startup,2)
+                    trayRectHresult=('0x{0:X8}' -f $trayResult)
+                    trayRectAvailable=($trayResult -eq 0)
                     idleMeasuredMs=[math]::Round($idleClock.Elapsed.TotalMilliseconds,2)
                     idleCpuMs=[math]::Round($process.TotalProcessorTime.TotalMilliseconds-$cpuStart,2)
                     privateBytes=$process.PrivateMemorySize64
@@ -137,7 +152,7 @@ try {
     [ordered]@{
         status=$(if ($failure) {'FAILED'} else {'COMPLETED'})
         reason=$failure; os=$os; idleSeconds=$IdleSeconds
-        note='Single observation per mode/state; tray readiness polling resolution about 10 ms; not cold startup, energy, wakeup or Windows 10/11 desktop evidence.'
+        note='Single observation per mode/state; responsive hidden main window, not tray-ready startup. Tray rectangle HRESULT separately recorded. Not cold startup, energy, wakeup or Windows 10/11 desktop evidence.'
         measurements=$rows
     } | ConvertTo-Json -Depth 5 | Tee-Object -FilePath $report
 }

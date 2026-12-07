@@ -15,7 +15,7 @@ $mt = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin/*/x
     Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
 if (-not $dumpbin -or -not $mt) { throw 'PE inspection tools not found' }
 $files = @([pscustomobject]@{ Mode = 'C++'; Path = $Baseline })
-foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast')) {
+foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast','CompactSafe')) {
     $files += [pscustomobject]@{ Mode = $mode; Path = "$CandidateDir/Everon-$mode.exe" }
 }
 Add-Type -TypeDefinition @'
