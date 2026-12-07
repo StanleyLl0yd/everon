@@ -26,6 +26,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Validate PowerShell script syntax
+        shell: pwsh
+        run: |
+          foreach ($script in @('scripts/inspect-zig-candidates.ps1','scripts/measure-zig-runtime.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -ne 0) { $errors | Format-List; throw "PowerShell parse failure: $script" }
+          }
       - name: Install pinned Zig
         shell: pwsh
         run: |

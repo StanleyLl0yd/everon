@@ -59,7 +59,7 @@ foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast')) {
 $rows = @()
 $failure = $null
 try {
-    New-Item -Path $key -Force | Out-Null
+    if (-not $hadKey) { New-Item -Path $key | Out-Null }
     foreach ($entry in $files) {
         $dir = Join-Path $env:RUNNER_TEMP ("Everon-bench-" + $entry.mode)
         New-Item -ItemType Directory -Force $dir | Out-Null
@@ -129,7 +129,9 @@ try {
 } finally {
     # Never remove the existing Tests subkey; only the disposable profile values.
     if (Test-Path $key) {
-        foreach ($name in (Get-Item $key).GetValueNames()) { Remove-ItemProperty $key -Name $name }
+        foreach ($name in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled','Hotkey')) {
+            if ($name -in @((Get-Item $key).GetValueNames())) { Remove-ItemProperty $key -Name $name }
+        }
         if (-not $hadKey -and @(Get-ChildItem $key).Count -eq 0) { Remove-Item $key }
     }
     [ordered]@{
