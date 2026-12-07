@@ -39,5 +39,16 @@ jobs:
       - name: Test native behavior
         shell: pwsh
         run: |
-          zig test windows/zig/tests.zig -target x86_64-windows -O ReleaseSafe -lkernel32 -luser32 -ladvapi32
+          zig test windows/zig/tests.zig -target x86_64-windows -O ReleaseSafe -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32
           if ($LASTEXITCODE -ne 0) { throw 'Zig native tests failed' }
+      - name: Build native Windows executable candidates
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path zig-out | Out-Null
+          foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast')) {
+            $output = "zig-out/Everon-$mode.exe"
+            zig build-exe windows/zig/main.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O $mode -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 "-femit-bin=$output"
+            if ($LASTEXITCODE -ne 0) { throw "Zig executable build failed: $mode" }
+            Get-Item $output | Select-Object Name,Length
+            Get-FileHash $output -Algorithm SHA256
+          }

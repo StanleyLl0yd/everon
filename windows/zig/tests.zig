@@ -4,4 +4,6 @@ test {
     _ = @import("hotkey.zig");
     _ = @import("localization.zig");
     _ = @import("settings.zig");
+    _ = @import("win32.zig");
+    _ = @import("tray.zig");
 }
