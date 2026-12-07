@@ -39,7 +39,275 @@ foreach ($entry in $files) {
     $flags = [BitConverter]::ToUInt16($bytes,$opt+70)
     $dlls = @(Select-String -Path $report -Pattern '^\s+([A-Za-z0-9_.-]+\.dll)\s*$' |
         ForEach-Object { $_.Matches[0].Groups[1].Value.ToLowerInvariant() } | Sort-Object -Unique)
-    $crt = @($dlls | Where-Object { $_ -match '^(msvcrt|msvcp.*|vcruntime.*|ucrtbase.*|api-ms-win-crt-.*|libc.*)\.dll$' })
+    $crt = @($dlls | Where-Object { $_ -match '^(msvcrt|msvcp.*|vcruntime.*|ucrtbase.*|api-ms-win-crt-.*|libc.*)\.dll
+    $manifestPath = Join-Path $EvidenceDir "$mode.manifest.xml"
+    & $mt -nologo "-inputresource:$file;#1" "-out:$manifestPath"
+    if ($LASTEXITCODE -ne 0) { throw "Manifest extraction failed: $mode" }
+    [xml]$manifest = Get-Content -Raw $manifestPath
+    $execution = $manifest.SelectSingleNode("//*[local-name()='requestedExecutionLevel']")
+    $dpi = $manifest.SelectSingleNode("//*[local-name()='dpiAwareness']")
+    $controls = $manifest.SelectSingleNode("//*[local-name()='assemblyIdentity' and @name='Microsoft.Windows.Common-Controls']")
+    $version = (Get-Item $file).VersionInfo
+    $row = [ordered]@{
+        mode = $mode
+        bytes = $bytes.Length
+        sha256 = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        machine = ('0x{0:X4}' -f $machine)
+        pe32plus = ($magic -eq 0x20b)
+        windowsGui = ($subsystem -eq 2)
+        highEntropyVA = [bool]($flags -band 0x20)
+        dynamicBase = [bool]($flags -band 0x40)
+        nxCompat = [bool]($flags -band 0x100)
+        guardCfHeader = [bool]($flags -band 0x4000)
+        dllCharacteristics = ('0x{0:X4}' -f $flags)
+        imports = $dlls
+        crtImports = $crt
+        unexpectedImports = $unexpected
+        cetCompatible = [bool](Select-String -Path $report -Pattern '^\s+CET compatible\s*
+        version = $version.FileVersion
+        productVersion = $version.ProductVersion
+        asInvoker = ($execution -and $execution.level -eq 'asInvoker' -and $execution.uiAccess -eq 'false')
+        perMonitorV2 = ($dpi -and $dpi.InnerText -eq 'PerMonitorV2')
+        commonControlsV6 = ($controls -and $controls.version -eq '6.0.0.0')
+    }
+    $rows += [pscustomobject]$row
+    if ($mode -ne 'C++') {
+        if ($machine -ne 0x8664 -or -not $row.pe32plus -or -not $row.windowsGui -or
+            -not $row.highEntropyVA -or -not $row.dynamicBase -or -not $row.nxCompat) {
+            $failures += "${mode}: required PE architecture/subsystem/mitigation flags missing"
+        }
+        if ($dlls.Count -eq 0 -or $crt.Count -ne 0 -or $unexpected.Count -ne 0) { $failures += "${mode}: imports missing or unexpected dependency present" }
+        if (-not $row.asInvoker -or -not $row.perMonitorV2 -or -not $row.commonControlsV6 -or
+            -not $version.FileVersion -or $version.FileVersion -ne $baselineVersion.FileVersion -or
+            $version.ProductVersion -ne $baselineVersion.ProductVersion) {
+            $failures += "${mode}: manifest or version parity failed"
+        }
+    }
+}
+$rows | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $EvidenceDir 'pe-summary.json')
+Write-Host 'CFG instrumentation, CET and stack canary equivalence require independent code/load-config verification; this is not a release gate.'
+if ($failures.Count -ne 0) { throw ($failures -join '; ') }
+ })
+    $allowed = @('advapi32.dll','comctl32.dll','gdi32.dll','kernel32.dll','ntdll.dll','shell32.dll','user32.dll')
+    $unexpected = @($dlls | Where-Object { $_ -notin $allowed })
+    $manifestPath = Join-Path $EvidenceDir "$mode.manifest.xml"
+    & $mt -nologo "-inputresource:$file;#1" "-out:$manifestPath"
+    if ($LASTEXITCODE -ne 0) { throw "Manifest extraction failed: $mode" }
+    [xml]$manifest = Get-Content -Raw $manifestPath
+    $execution = $manifest.SelectSingleNode("//*[local-name()='requestedExecutionLevel']")
+    $dpi = $manifest.SelectSingleNode("//*[local-name()='dpiAwareness']")
+    $controls = $manifest.SelectSingleNode("//*[local-name()='assemblyIdentity' and @name='Microsoft.Windows.Common-Controls']")
+    $version = (Get-Item $file).VersionInfo
+    $row = [ordered]@{
+        mode = $mode
+        bytes = $bytes.Length
+        sha256 = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        machine = ('0x{0:X4}' -f $machine)
+        pe32plus = ($magic -eq 0x20b)
+        windowsGui = ($subsystem -eq 2)
+        highEntropyVA = [bool]($flags -band 0x20)
+        dynamicBase = [bool]($flags -band 0x40)
+        nxCompat = [bool]($flags -band 0x100)
+        guardCfHeader = [bool]($flags -band 0x4000)
+        dllCharacteristics = ('0x{0:X4}' -f $flags)
+        imports = $dlls
+        crtImports = $crt
+        version = $version.FileVersion
+        productVersion = $version.ProductVersion
+        asInvoker = ($execution -and $execution.level -eq 'asInvoker' -and $execution.uiAccess -eq 'false')
+        perMonitorV2 = ($dpi -and $dpi.InnerText -eq 'PerMonitorV2')
+        commonControlsV6 = ($controls -and $controls.version -eq '6.0.0.0')
+    }
+    $rows += [pscustomobject]$row
+    if ($mode -ne 'C++') {
+        if ($machine -ne 0x8664 -or -not $row.pe32plus -or -not $row.windowsGui -or
+            -not $row.highEntropyVA -or -not $row.dynamicBase -or -not $row.nxCompat) {
+            $failures += "${mode}: required PE architecture/subsystem/mitigation flags missing"
+        }
+        if ($dlls.Count -eq 0 -or $crt.Count -ne 0) { $failures += "${mode}: imports missing or CRT dependency present" }
+        if (-not $row.asInvoker -or -not $row.perMonitorV2 -or -not $row.commonControlsV6 -or
+            -not $version.FileVersion -or $version.FileVersion -ne $baselineVersion.FileVersion -or
+            $version.ProductVersion -ne $baselineVersion.ProductVersion) {
+            $failures += "${mode}: manifest or version parity failed"
+        }
+    }
+}
+$rows | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $EvidenceDir 'pe-summary.json')
+Write-Host 'CFG instrumentation, CET and stack canary equivalence require independent code/load-config verification; this is not a release gate.'
+if ($failures.Count -ne 0) { throw ($failures -join '; ') }
+ -Quiet)
+        securityCookieNonzero = [bool](Select-String -Path $report -Pattern '^\s+(?!0+\s)[0-9A-Fa-f]+\s+Security Cookie\s*
+        version = $version.FileVersion
+        productVersion = $version.ProductVersion
+        asInvoker = ($execution -and $execution.level -eq 'asInvoker' -and $execution.uiAccess -eq 'false')
+        perMonitorV2 = ($dpi -and $dpi.InnerText -eq 'PerMonitorV2')
+        commonControlsV6 = ($controls -and $controls.version -eq '6.0.0.0')
+    }
+    $rows += [pscustomobject]$row
+    if ($mode -ne 'C++') {
+        if ($machine -ne 0x8664 -or -not $row.pe32plus -or -not $row.windowsGui -or
+            -not $row.highEntropyVA -or -not $row.dynamicBase -or -not $row.nxCompat) {
+            $failures += "${mode}: required PE architecture/subsystem/mitigation flags missing"
+        }
+        if ($dlls.Count -eq 0 -or $crt.Count -ne 0) { $failures += "${mode}: imports missing or CRT dependency present" }
+        if (-not $row.asInvoker -or -not $row.perMonitorV2 -or -not $row.commonControlsV6 -or
+            -not $version.FileVersion -or $version.FileVersion -ne $baselineVersion.FileVersion -or
+            $version.ProductVersion -ne $baselineVersion.ProductVersion) {
+            $failures += "${mode}: manifest or version parity failed"
+        }
+    }
+}
+$rows | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $EvidenceDir 'pe-summary.json')
+Write-Host 'CFG instrumentation, CET and stack canary equivalence require independent code/load-config verification; this is not a release gate.'
+if ($failures.Count -ne 0) { throw ($failures -join '; ') }
+ })
+    $allowed = @('advapi32.dll','comctl32.dll','gdi32.dll','kernel32.dll','ntdll.dll','shell32.dll','user32.dll')
+    $unexpected = @($dlls | Where-Object { $_ -notin $allowed })
+    $manifestPath = Join-Path $EvidenceDir "$mode.manifest.xml"
+    & $mt -nologo "-inputresource:$file;#1" "-out:$manifestPath"
+    if ($LASTEXITCODE -ne 0) { throw "Manifest extraction failed: $mode" }
+    [xml]$manifest = Get-Content -Raw $manifestPath
+    $execution = $manifest.SelectSingleNode("//*[local-name()='requestedExecutionLevel']")
+    $dpi = $manifest.SelectSingleNode("//*[local-name()='dpiAwareness']")
+    $controls = $manifest.SelectSingleNode("//*[local-name()='assemblyIdentity' and @name='Microsoft.Windows.Common-Controls']")
+    $version = (Get-Item $file).VersionInfo
+    $row = [ordered]@{
+        mode = $mode
+        bytes = $bytes.Length
+        sha256 = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        machine = ('0x{0:X4}' -f $machine)
+        pe32plus = ($magic -eq 0x20b)
+        windowsGui = ($subsystem -eq 2)
+        highEntropyVA = [bool]($flags -band 0x20)
+        dynamicBase = [bool]($flags -band 0x40)
+        nxCompat = [bool]($flags -band 0x100)
+        guardCfHeader = [bool]($flags -band 0x4000)
+        dllCharacteristics = ('0x{0:X4}' -f $flags)
+        imports = $dlls
+        crtImports = $crt
+        version = $version.FileVersion
+        productVersion = $version.ProductVersion
+        asInvoker = ($execution -and $execution.level -eq 'asInvoker' -and $execution.uiAccess -eq 'false')
+        perMonitorV2 = ($dpi -and $dpi.InnerText -eq 'PerMonitorV2')
+        commonControlsV6 = ($controls -and $controls.version -eq '6.0.0.0')
+    }
+    $rows += [pscustomobject]$row
+    if ($mode -ne 'C++') {
+        if ($machine -ne 0x8664 -or -not $row.pe32plus -or -not $row.windowsGui -or
+            -not $row.highEntropyVA -or -not $row.dynamicBase -or -not $row.nxCompat) {
+            $failures += "${mode}: required PE architecture/subsystem/mitigation flags missing"
+        }
+        if ($dlls.Count -eq 0 -or $crt.Count -ne 0) { $failures += "${mode}: imports missing or CRT dependency present" }
+        if (-not $row.asInvoker -or -not $row.perMonitorV2 -or -not $row.commonControlsV6 -or
+            -not $version.FileVersion -or $version.FileVersion -ne $baselineVersion.FileVersion -or
+            $version.ProductVersion -ne $baselineVersion.ProductVersion) {
+            $failures += "${mode}: manifest or version parity failed"
+        }
+    }
+}
+$rows | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $EvidenceDir 'pe-summary.json')
+Write-Host 'CFG instrumentation, CET and stack canary equivalence require independent code/load-config verification; this is not a release gate.'
+if ($failures.Count -ne 0) { throw ($failures -join '; ') }
+ -Quiet)
+        guardCfFunctionTableNonzero = [bool](Select-String -Path $report -Pattern '^\s+(?!0+\s)[0-9A-Fa-f]+\s+Guard CF function table\s*
+        version = $version.FileVersion
+        productVersion = $version.ProductVersion
+        asInvoker = ($execution -and $execution.level -eq 'asInvoker' -and $execution.uiAccess -eq 'false')
+        perMonitorV2 = ($dpi -and $dpi.InnerText -eq 'PerMonitorV2')
+        commonControlsV6 = ($controls -and $controls.version -eq '6.0.0.0')
+    }
+    $rows += [pscustomobject]$row
+    if ($mode -ne 'C++') {
+        if ($machine -ne 0x8664 -or -not $row.pe32plus -or -not $row.windowsGui -or
+            -not $row.highEntropyVA -or -not $row.dynamicBase -or -not $row.nxCompat) {
+            $failures += "${mode}: required PE architecture/subsystem/mitigation flags missing"
+        }
+        if ($dlls.Count -eq 0 -or $crt.Count -ne 0) { $failures += "${mode}: imports missing or CRT dependency present" }
+        if (-not $row.asInvoker -or -not $row.perMonitorV2 -or -not $row.commonControlsV6 -or
+            -not $version.FileVersion -or $version.FileVersion -ne $baselineVersion.FileVersion -or
+            $version.ProductVersion -ne $baselineVersion.ProductVersion) {
+            $failures += "${mode}: manifest or version parity failed"
+        }
+    }
+}
+$rows | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $EvidenceDir 'pe-summary.json')
+Write-Host 'CFG instrumentation, CET and stack canary equivalence require independent code/load-config verification; this is not a release gate.'
+if ($failures.Count -ne 0) { throw ($failures -join '; ') }
+ })
+    $allowed = @('advapi32.dll','comctl32.dll','gdi32.dll','kernel32.dll','ntdll.dll','shell32.dll','user32.dll')
+    $unexpected = @($dlls | Where-Object { $_ -notin $allowed })
+    $manifestPath = Join-Path $EvidenceDir "$mode.manifest.xml"
+    & $mt -nologo "-inputresource:$file;#1" "-out:$manifestPath"
+    if ($LASTEXITCODE -ne 0) { throw "Manifest extraction failed: $mode" }
+    [xml]$manifest = Get-Content -Raw $manifestPath
+    $execution = $manifest.SelectSingleNode("//*[local-name()='requestedExecutionLevel']")
+    $dpi = $manifest.SelectSingleNode("//*[local-name()='dpiAwareness']")
+    $controls = $manifest.SelectSingleNode("//*[local-name()='assemblyIdentity' and @name='Microsoft.Windows.Common-Controls']")
+    $version = (Get-Item $file).VersionInfo
+    $row = [ordered]@{
+        mode = $mode
+        bytes = $bytes.Length
+        sha256 = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        machine = ('0x{0:X4}' -f $machine)
+        pe32plus = ($magic -eq 0x20b)
+        windowsGui = ($subsystem -eq 2)
+        highEntropyVA = [bool]($flags -band 0x20)
+        dynamicBase = [bool]($flags -band 0x40)
+        nxCompat = [bool]($flags -band 0x100)
+        guardCfHeader = [bool]($flags -band 0x4000)
+        dllCharacteristics = ('0x{0:X4}' -f $flags)
+        imports = $dlls
+        crtImports = $crt
+        version = $version.FileVersion
+        productVersion = $version.ProductVersion
+        asInvoker = ($execution -and $execution.level -eq 'asInvoker' -and $execution.uiAccess -eq 'false')
+        perMonitorV2 = ($dpi -and $dpi.InnerText -eq 'PerMonitorV2')
+        commonControlsV6 = ($controls -and $controls.version -eq '6.0.0.0')
+    }
+    $rows += [pscustomobject]$row
+    if ($mode -ne 'C++') {
+        if ($machine -ne 0x8664 -or -not $row.pe32plus -or -not $row.windowsGui -or
+            -not $row.highEntropyVA -or -not $row.dynamicBase -or -not $row.nxCompat) {
+            $failures += "${mode}: required PE architecture/subsystem/mitigation flags missing"
+        }
+        if ($dlls.Count -eq 0 -or $crt.Count -ne 0) { $failures += "${mode}: imports missing or CRT dependency present" }
+        if (-not $row.asInvoker -or -not $row.perMonitorV2 -or -not $row.commonControlsV6 -or
+            -not $version.FileVersion -or $version.FileVersion -ne $baselineVersion.FileVersion -or
+            $version.ProductVersion -ne $baselineVersion.ProductVersion) {
+            $failures += "${mode}: manifest or version parity failed"
+        }
+    }
+}
+$rows | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $EvidenceDir 'pe-summary.json')
+Write-Host 'CFG instrumentation, CET and stack canary equivalence require independent code/load-config verification; this is not a release gate.'
+if ($failures.Count -ne 0) { throw ($failures -join '; ') }
+ -Quiet)
+        version = $version.FileVersion
+        productVersion = $version.ProductVersion
+        asInvoker = ($execution -and $execution.level -eq 'asInvoker' -and $execution.uiAccess -eq 'false')
+        perMonitorV2 = ($dpi -and $dpi.InnerText -eq 'PerMonitorV2')
+        commonControlsV6 = ($controls -and $controls.version -eq '6.0.0.0')
+    }
+    $rows += [pscustomobject]$row
+    if ($mode -ne 'C++') {
+        if ($machine -ne 0x8664 -or -not $row.pe32plus -or -not $row.windowsGui -or
+            -not $row.highEntropyVA -or -not $row.dynamicBase -or -not $row.nxCompat) {
+            $failures += "${mode}: required PE architecture/subsystem/mitigation flags missing"
+        }
+        if ($dlls.Count -eq 0 -or $crt.Count -ne 0) { $failures += "${mode}: imports missing or CRT dependency present" }
+        if (-not $row.asInvoker -or -not $row.perMonitorV2 -or -not $row.commonControlsV6 -or
+            -not $version.FileVersion -or $version.FileVersion -ne $baselineVersion.FileVersion -or
+            $version.ProductVersion -ne $baselineVersion.ProductVersion) {
+            $failures += "${mode}: manifest or version parity failed"
+        }
+    }
+}
+$rows | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $EvidenceDir 'pe-summary.json')
+Write-Host 'CFG instrumentation, CET and stack canary equivalence require independent code/load-config verification; this is not a release gate.'
+if ($failures.Count -ne 0) { throw ($failures -join '; ') }
+ })
+    $allowed = @('advapi32.dll','comctl32.dll','gdi32.dll','kernel32.dll','ntdll.dll','shell32.dll','user32.dll')
+    $unexpected = @($dlls | Where-Object { $_ -notin $allowed })
     $manifestPath = Join-Path $EvidenceDir "$mode.manifest.xml"
     & $mt -nologo "-inputresource:$file;#1" "-out:$manifestPath"
     if ($LASTEXITCODE -ne 0) { throw "Manifest extraction failed: $mode" }

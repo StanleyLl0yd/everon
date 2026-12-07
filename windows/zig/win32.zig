@@ -57,14 +57,19 @@ const MonitorInfo = extern struct { size: u32, monitor: Rect, work: Rect, flags:
 extern "user32" fn GetMonitorInfoW(Handle, *MonitorInfo) callconv(.c) i32;
 extern "user32" fn SetWindowPos(Handle, Handle, i32, i32, i32, i32, u32) callconv(.c) i32;
 pub extern "shell32" fn ShellExecuteW(Handle, Wide, Wide, ?Wide, ?Wide, i32) callconv(.c) Handle;
+fn centerAxis(start: i32, end: i32, size: i32) i32 {
+    const centered = start + @divTrunc(end - start - size, 2);
+    return @max(start, @min(centered, end - size));
+}
+
 pub fn center(hwnd: Handle, parent: Handle) void {
     var r: Rect = undefined;
     if (GetWindowRect(hwnd, &r) == 0) return;
     var mi: MonitorInfo = undefined;
     mi.size = @sizeOf(MonitorInfo);
     if (GetMonitorInfoW(MonitorFromWindow(if (parent != null) parent else hwnd, 2), &mi) == 0) return;
-    const x = mi.work.left + @divTrunc(mi.work.right - mi.work.left - (r.right - r.left), 2);
-    const y = mi.work.top + @divTrunc(mi.work.bottom - mi.work.top - (r.bottom - r.top), 2);
+    const x = centerAxis(mi.work.left, mi.work.right, r.right - r.left);
+    const y = centerAxis(mi.work.top, mi.work.bottom, r.bottom - r.top);
     _ = SetWindowPos(hwnd, null, x, y, 0, 0, 0x15);
 }
 test "Win64 ABI and bounded text" {
@@ -76,4 +81,11 @@ test "Win64 ABI and bounded text" {
     t.add(w("/"));
     t.number(5, 2);
     try std.testing.expectEqualSlices(u16, w("F15/05"), t.slice());
+}
+
+test "dialog centering clamps oversized windows to the monitor work area" {
+    try std.testing.expectEqual(@as(i32, 350), centerAxis(0,1000,300));
+    try std.testing.expectEqual(@as(i32, 0), centerAxis(0,1000,1200));
+    try std.testing.expectEqual(@as(i32, -1300), centerAxis(-1600,0,1000));
+    try std.testing.expectEqual(@as(i32, -1600), centerAxis(-1600,0,1800));
 }

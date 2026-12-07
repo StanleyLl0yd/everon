@@ -55,6 +55,11 @@ const deadline_timer = 2;
 const refresh_timer = 3;
 const retry_timer = 4;
 const show_message = 0x8002;
+
+fn keyWait(due: u64, now: u64) u32 {
+    return @intCast(@min(due -| now, std.math.maxInt(u32)));
+}
+
 const key_errors = blk: {
     @setEvalBranchQuota(100000);
     break :blk [_][:0]const u16{
@@ -138,7 +143,8 @@ const App = struct {
         self.key_due = 0;
         if (self.settings.enabled and !self.paused and self.settings.virtual_key != 0) {
             const ms = self.settings.period_sec * 1000;
-            if (self.set(key_timer,ms)) self.key_due = tm.tickNow() + ms else self.keyFailure();
+            const due = tm.tickNow() + ms;
+            if (self.set(key_timer,ms)) self.key_due = due else self.keyFailure();
         }
     }
     fn apply(self: *App, reset_key: bool) void {
@@ -245,9 +251,20 @@ const App = struct {
         if (self.expire()) { self.apply(true); return; }
         switch (id) {
             key_timer => {
-                if (!self.settings.enabled or self.paused or self.key_due == 0 or tm.tickNow() < self.key_due) return;
+                if (!self.settings.enabled or self.paused or self.key_due == 0) return;
+                const wait = keyWait(self.key_due, tm.tickNow());
+                if (wait != 0) {
+                    // A queued WM_TIMER may belong to a previous arm.
+                    if (!self.set(key_timer,wait)) {
+                        self.cancel(key_timer);
+                        self.key_due = 0;
+                        self.keyFailure();
+                    }
+                    return;
+                }
                 if (!p.sendKey(self.settings.virtual_key)) self.keyFailure() else self.key_failed = false;
-                self.key_due = tm.tickNow() + self.settings.period_sec * 1000;
+                // Re-arm from delivery, not the old periodic timer cadence.
+                self.armKey();
             },
             deadline_timer => self.apply(false),
             refresh_timer => self.apply(false),
@@ -346,4 +363,13 @@ pub fn main() u8 {
         _ = TranslateMessage(&message);
         _ = DispatchMessageW(&message);
     }
+}
+
+test "key timer rejects stale delivery and handles delayed delivery" {
+    try std.testing.expectEqual(@as(u32, 500), keyWait(1500,1000));
+    try std.testing.expectEqual(@as(u32, 0), keyWait(1500,1500));
+    try std.testing.expectEqual(@as(u32, 0), keyWait(1500,1800));
+    const new_due: u64 = 1800 + 1000;
+    try std.testing.expectEqual(@as(u32, 800), keyWait(new_due,2000));
+    try std.testing.expectEqual(@as(u32, 0), keyWait(new_due,2800));
 }

@@ -6,4 +6,5 @@ test {
     _ = @import("settings.zig");
     _ = @import("win32.zig");
     _ = @import("tray.zig");
+    _ = @import("main.zig");
 }

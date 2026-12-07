@@ -68,9 +68,20 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           New-Item -ItemType Directory -Force zig-evidence | Out-Null
           zig build-exe --help | Select-String 'stack|control.flow|cet|guard' | Tee-Object zig-evidence/compiler-options.txt
-          zig build-exe windows/zig/main.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -fstack-protector -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 -femit-bin=zig-out/stack-probe.exe 2>&1 | Tee-Object zig-evidence/stack-probe.txt
+          zig build-exe windows/zig/main.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -fstack-protector -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 "-femit-bin=zig-out/stack-probe.exe" 2>&1 | Tee-Object zig-evidence/stack-probe.txt
           $code = $LASTEXITCODE
           "stack protector probe exit code: $code" | Tee-Object -Append zig-evidence/stack-probe.txt
+          if ($code -eq 0) {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            $dumpbin = Get-ChildItem (Join-Path $vs 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe') |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+            if (-not $dumpbin) { throw 'dumpbin missing' }
+            & $dumpbin /headers /imports /loadconfig zig-out/stack-probe.exe | Tee-Object zig-evidence/stack-probe-pe.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Stack probe PE inspection failed' }
+            & $dumpbin /disasm zig-out/stack-probe.exe > zig-evidence/stack-probe-disasm.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Stack probe disassembly failed' }
+          }
           exit 0
       - name: Inspect PE and compare baseline
         shell: pwsh
