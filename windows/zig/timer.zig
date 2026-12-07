@@ -182,7 +182,7 @@ pub const Timer = struct {
         return 0;
     }
 
-    pub fn resume(self: *Timer) void {
+    pub fn restoreDeadline(self: *Timer) void {
         if (self.mode != .duration or self.monotonic_deadline_ms != 0) return;
         const now = utcNow();
         const ms = remainingUtc(self.resolveUtc(now), now);
@@ -244,14 +244,14 @@ test "active durations prefer monotonic time and restore from UTC" {
     try std.testing.expect(remaining > 240_000 and remaining <= 300_000);
     var restored = timer;
     restored.monotonic_deadline_ms = 0;
-    restored.resume();
+    restored.restoreDeadline();
     try std.testing.expect(restored.monotonic_deadline_ms > 0);
     try std.testing.expect(restored.remainingMs() > 0);
     timer.end_utc = 1;
     try std.testing.expect(timer.remainingMs() > 0);
     timer.monotonic_deadline_ms = 0;
     try std.testing.expect(timer.expired());
-    timer.resume();
+    timer.restoreDeadline();
     try std.testing.expectEqual(@as(u64, 0), timer.monotonic_deadline_ms);
 }
 
