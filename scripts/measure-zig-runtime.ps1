@@ -72,7 +72,7 @@ foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast','CompactSafe')) {
     $files += [pscustomobject]@{ mode=$mode; path="$CandidateDir/Everon-$mode.exe" }
 }
 $rows = @()
-$failure = $null
+$failures = @()
 try {
     if (-not $hadKey) { New-Item -Path $key | Out-Null }
     foreach ($entry in $files) {
@@ -97,7 +97,7 @@ try {
                 $started = $process.Start()
                 if (-not $started) { throw 'Process start failed' }
                 do {
-                    if ($process.HasExited) { throw "Everon exited before tray startup: $($process.ExitCode)" }
+                    if ($process.HasExited) { throw "Everon exited before tray startup: $($entry.mode), enabled=$enabled, exit=$($process.ExitCode)" }
                     $window = [EveronRuntimeProbe]::FindWindowW('EveronMainWindow','Everon')
                     if ([EveronRuntimeProbe]::Responsive($window,$process.Id)) { break }
                     Start-Sleep -Milliseconds 10
@@ -136,6 +136,10 @@ try {
                 if (-not $process.WaitForExit(5000) -or $process.ExitCode -ne 0) { throw 'Graceful exit failed' }
                 $rows += [pscustomobject]$row
                 $row | ConvertTo-Json -Compress | Write-Host
+            } catch {
+                $failure = [pscustomobject]@{ mode=$entry.mode; enabled=[bool]$enabled; reason=$_.Exception.Message }
+                $failures += $failure
+                $failure | ConvertTo-Json -Compress | Write-Host
             } finally {
                 if ($started -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
                 $process.Dispose()
@@ -143,7 +147,7 @@ try {
         }
     }
 } catch {
-    $failure = $_.Exception.Message
+    $failures += [pscustomobject]@{ mode='harness'; reason=$_.Exception.Message }
     throw
 } finally {
     # Never remove the existing Tests subkey; only the disposable profile values.
@@ -154,9 +158,11 @@ try {
         if (-not $hadKey -and @(Get-ChildItem $key).Count -eq 0) { Remove-Item $key }
     }
     [ordered]@{
-        status=$(if ($failure) {'FAILED'} else {'COMPLETED'})
-        reason=$failure; os=$os; idleSeconds=$IdleSeconds
+        status=$(if ($failures.Count -gt 0) {'FAILED'} else {'COMPLETED'})
+        failures=$failures; os=$os; idleSeconds=$IdleSeconds
         note='Single observation per mode/state; responsive hidden main window, not tray-ready startup. Tray rectangle HRESULT separately recorded. Not cold startup, energy, wakeup or Windows 10/11 desktop evidence.'
         measurements=$rows
     } | ConvertTo-Json -Depth 5 | Tee-Object -FilePath $report
 }
+
+if ($failures.Count -gt 0) { throw 'One or more runtime measurements failed; see runtime-summary.json' }

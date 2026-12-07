@@ -43,8 +43,8 @@ const BitmapHeader = extern struct {
 const IconInfo = extern struct { icon: i32, x: u32 = 0, y: u32 = 0, mask: H, color: H };
 extern "shell32" fn Shell_NotifyIconW(u32, *Notify) callconv(.c) i32;
 extern "user32" fn GetSystemMetrics(i32) callconv(.c) i32;
-extern "user32" fn LoadImageW(H, a.Wide, u32, i32, i32, u32) callconv(.c) H;
-extern "user32" fn LoadIconW(H, a.Wide) callconv(.c) H;
+extern "user32" fn LoadImageW(H, a.ResourceName, u32, i32, i32, u32) callconv(.c) H;
+extern "user32" fn LoadIconW(H, a.ResourceName) callconv(.c) H;
 extern "user32" fn DestroyIcon(H) callconv(.c) i32;
 extern "user32" fn GetDC(H) callconv(.c) H;
 extern "user32" fn ReleaseDC(H, H) callconv(.c) i32;

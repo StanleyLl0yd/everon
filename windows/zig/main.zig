@@ -47,7 +47,7 @@ extern "user32" fn RegisterHotKey(H,i32,u32,u32) callconv(.c) i32;
 extern "user32" fn UnregisterHotKey(H,i32) callconv(.c) i32;
 extern "user32" fn RegisterPowerSettingNotification(H,*const a.Guid,u32) callconv(.c) H;
 extern "user32" fn UnregisterPowerSettingNotification(H) callconv(.c) i32;
-extern "user32" fn LoadIconW(H,a.Wide) callconv(.c) H;
+extern "user32" fn LoadIconW(H,a.ResourceName) callconv(.c) H;
 const source_guid: a.Guid = .{.a=0x5d3e9a59,.b=0xe9d5,.c=0x4b00,.d=.{0xa6,0xbd,0xff,0x34,0xff,0x51,0x65,0x48}};
 const saver_guid: a.Guid = .{.a=0xe00958c0,.b=0xc213,.c=0x4ace,.d=.{0xac,0x77,0xfe,0xcc,0xed,0x2e,0xee,0xa5}};
 const key_timer = 1;

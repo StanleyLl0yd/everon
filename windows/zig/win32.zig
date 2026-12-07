@@ -2,13 +2,16 @@ const std = @import("std");
 pub const w = std.unicode.utf8ToUtf16LeStringLiteral;
 pub const Handle = ?*anyopaque;
 pub const Wide = [*:0]const u16;
+// MAKEINTRESOURCEW encodes a 16-bit ID as a pointer, not a string.
+// Never dereference it or assume UTF-16 alignment.
+pub const ResourceName = *const anyopaque;
 pub const Point = extern struct { x: i32, y: i32 };
 pub const Rect = extern struct { left: i32, top: i32, right: i32, bottom: i32 };
 pub const Guid = extern struct { a: u32, b: u16, c: u16, d: [8]u8 };
 pub const NMHDR = extern struct { hwnd: Handle, id: usize, code: u32 };
 pub const Proc = *const fn (Handle, u32, usize, isize) callconv(.c) isize;
 pub fn param(p: anytype) isize { return @bitCast(@intFromPtr(p)); }
-pub fn resource(id: u16) Wide { return @ptrFromInt(id); }
+pub fn resource(id: u16) ResourceName { return @ptrFromInt(id); }
 pub fn low(v: usize) u16 { return @truncate(v); }
 pub fn high(v: usize) u16 { return @truncate(v >> 16); }
 pub const Text = struct {
@@ -35,7 +38,7 @@ pub const Text = struct {
     }
     pub fn slice(self: *const Text) [:0]const u16 { return self.data[0..self.len :0]; }
 };
-pub extern "user32" fn DialogBoxParamW(Handle, Wide, Handle, Proc, isize) callconv(.c) isize;
+pub extern "user32" fn DialogBoxParamW(Handle, ResourceName, Handle, Proc, isize) callconv(.c) isize;
 pub extern "user32" fn EndDialog(Handle, isize) callconv(.c) i32;
 pub extern "user32" fn SetWindowTextW(Handle, Wide) callconv(.c) i32;
 pub extern "user32" fn SetDlgItemTextW(Handle, i32, Wide) callconv(.c) i32;
@@ -88,4 +91,10 @@ test "dialog centering clamps oversized windows to the monitor work area" {
     try std.testing.expectEqual(@as(i32, 0), centerAxis(0,1000,1200));
     try std.testing.expectEqual(@as(i32, -1300), centerAxis(-1600,0,1000));
     try std.testing.expectEqual(@as(i32, -1600), centerAxis(-1600,0,1800));
+}
+
+test "Win32 integer resources retain odd and even identifiers without alignment checks" {
+    for ([_]u16{1,101,102,103,104,105,32512,65535}) |id| {
+        try std.testing.expectEqual(@as(usize,id), @intFromPtr(resource(id)));
+    }
 }

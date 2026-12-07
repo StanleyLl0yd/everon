@@ -85,6 +85,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Safety probe build failed' }
           $PSNativeCommandUseErrorActionPreference = $false
           $results = [ordered]@{}
+          $zigEnv = zig env | ConvertFrom-Json
+          $debugSource = Join-Path $zigEnv.std_dir 'debug.zig'
+          if (Test-Path $debugSource) { Select-String -Path $debugSource -Pattern 'simple_panic|exit\(3\)' -Context 2,5 | Tee-Object zig-evidence/panic-source.txt }
           try {
             foreach ($value in @('ok','panic','bounds','overflow')) {
               $env:EVERON_SAFETY_PROBE = $value
@@ -96,11 +99,10 @@ jobs:
             $results | ConvertTo-Json | Tee-Object zig-evidence/safety-probe.json
           }
           if ($results.ok -ne 0) { throw 'Safety probe positive control failed' }
-          # Illegal instruction or breakpoint: reject AV, generic nonzero exit,
-          # and any check that does not match explicit panic with the same handler.
-          if ($results.panic -notin @(-1073741795,-2147483645) -or
-              $results.bounds -ne $results.panic -or $results.overflow -ne $results.panic) {
-            throw 'Bounds/overflow checks did not produce the expected panic trap'
+          # The pinned Zig handler terminates via exit(3) on Windows.
+          # Compare explicit panic with each independently triggered safety failure.
+          if ($results.panic -ne 3 -or $results.bounds -ne 3 -or $results.overflow -ne 3) {
+            throw 'Bounds/overflow checks did not produce the expected panic exit'
           }
       - name: Build comparable C++ baseline
         shell: pwsh
