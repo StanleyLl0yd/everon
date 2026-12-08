@@ -91,6 +91,10 @@ pub fn validKey(vk: u32) bool {
 }
 
 pub fn sendKey(vk: u16) bool {
+    return sendKeyWith(vk, SendInput);
+}
+
+fn sendKeyWith(vk: u16, send: *const fn (u32, [*]const Input, i32) callconv(.c) u32) bool {
     if (vk == 0) return true;
     if (!validKey(vk)) return false;
     var inputs = [_]Input{ std.mem.zeroes(Input), std.mem.zeroes(Input) };
@@ -99,7 +103,12 @@ pub fn sendKey(vk: u16) bool {
     inputs[1].kind = 1;
     inputs[1].data.keyboard.vk = vk;
     inputs[1].data.keyboard.flags = 2;
-    return SendInput(2, &inputs, @sizeOf(Input)) == 2;
+    const sent = send(2, &inputs, @sizeOf(Input));
+    if (sent == 1) {
+        // A partial insertion may leave the synthetic key down.
+        _ = send(1, inputs[1..].ptr, @sizeOf(Input));
+    }
+    return sent == 2;
 }
 
 test "power policy across AC, battery, saver and unknown status" {
@@ -159,4 +168,39 @@ test "Win64 INPUT ABI and supported key presses" {
     try std.testing.expect(!validKey(0x7d) and !validKey(0x1007e));
     try std.testing.expect(sendKey(0));
     try std.testing.expect(!sendKey(0x7d));
+}
+
+var input_result: u32 = 0;
+var input_calls: u32 = 0;
+var input_recovery: bool = false;
+var input_valid: bool = false;
+fn observeInput(count: u32, inputs: [*]const Input, size: i32) callconv(.c) u32 {
+    input_calls += 1;
+    if (input_calls == 1) {
+        input_valid = count == 2 and size == @sizeOf(Input) and
+            inputs[0].kind == 1 and inputs[1].kind == 1 and
+            inputs[0].data.keyboard.vk == 0x7f and inputs[1].data.keyboard.vk == 0x7f and
+            inputs[0].data.keyboard.flags == 0 and inputs[1].data.keyboard.flags == 2;
+        return input_result;
+    }
+    input_recovery = count == 1 and size == @sizeOf(Input) and inputs[0].kind == 1 and
+        inputs[0].data.keyboard.vk == 0x7f and inputs[0].data.keyboard.flags == 2;
+    return 0;
+}
+
+test "partial synthetic input attempts a matching key release and reports failure" {
+    for ([_]u32{0,1,2}) |count| {
+        input_calls = 0;
+        input_recovery = false;
+        input_valid = false;
+        input_result = count;
+        try std.testing.expectEqual(count == 2, sendKeyWith(0x7f, observeInput));
+        try std.testing.expect(input_valid);
+        try std.testing.expectEqual(@as(u32, if (count == 1) 2 else 1), input_calls);
+        try std.testing.expectEqual(count == 1, input_recovery);
+    }
+    input_calls = 0;
+    try std.testing.expect(sendKeyWith(0, observeInput));
+    try std.testing.expect(!sendKeyWith(0x7d, observeInput));
+    try std.testing.expectEqual(@as(u32,0), input_calls);
 }
