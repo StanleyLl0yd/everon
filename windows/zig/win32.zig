@@ -51,7 +51,6 @@ pub extern "user32" fn CheckRadioButton(Handle, i32, i32, i32) callconv(.c) i32;
 pub extern "user32" fn EnableWindow(Handle, i32) callconv(.c) i32;
 pub extern "user32" fn SetFocus(Handle) callconv(.c) Handle;
 pub extern "user32" fn SendMessageW(Handle, u32, usize, isize) callconv(.c) isize;
-pub extern "user32" fn SetWindowLongPtrW(Handle, i32, isize) callconv(.c) isize;
 pub extern "user32" fn GetWindowLongPtrW(Handle, i32) callconv(.c) isize;
 pub extern "user32" fn MessageBoxW(Handle, Wide, Wide, u32) callconv(.c) i32;
 pub extern "user32" fn GetWindowRect(Handle, *Rect) callconv(.c) i32;

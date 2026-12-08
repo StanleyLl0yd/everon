@@ -16,9 +16,9 @@ jobs:
     runs-on: windows-2025
     permissions:
       contents: read
+    timeout-minutes: 15
     env:
-      WINDOWS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
-      WINDOWS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
+      SIGN_RELEASE: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 != '' }}
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       target_sha: ${{ steps.resolve.outputs.target_sha }}
@@ -27,8 +27,10 @@ jobs:
     steps:
       - name: Verify manual source
         shell: pwsh
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if ("${{ github.ref_name }}" -ne "${{ github.event.repository.default_branch }}") {
+          if ($env:GITHUB_REF_TYPE -ne 'branch' -or $env:GITHUB_REF_NAME -cne $env:DEFAULT_BRANCH) {
             throw "Manual releases must be dispatched from the default branch"
           }
 
@@ -59,6 +61,7 @@ jobs:
 
           $tag = "v$version"
           $target = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $target -cne $env:GITHUB_SHA) { throw 'Release source mismatch' }
 
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "target_sha=$target" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -112,8 +115,11 @@ jobs:
         run: ./scripts/test-native-ui.ps1
 
       - name: Sign executable
-        if: env.WINDOWS_SIGNING_CERTIFICATE_BASE64 != ''
+        if: env.SIGN_RELEASE == 'true'
         shell: pwsh
+        env:
+          WINDOWS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
+          WINDOWS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
         run: |
           $pfx = Join-Path $env:RUNNER_TEMP "everon-signing.pfx"
           try {

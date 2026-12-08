@@ -19,6 +19,7 @@ const keys = [_]Key{
 const State = struct {
     settings: cfg.Settings,
     parent: H,
+    hwnd: H = null,
     kind: enum { settings, duration, until, about },
 };
 fn tx(hwnd: H, id: i32, lang: Lang, sid: S) void {
@@ -206,17 +207,23 @@ fn init(hwnd: H, state: *State) void {
     tx(hwnd, 2, lang, .ButtonCancel);
     a.center(hwnd, state.parent);
 }
+// A single modal dialog is owned by the GUI thread.
+var active_state: ?*State = null;
+fn runDialog(instance: H, id: u16, state: *State) isize {
+    if (active_state != null) return -1;
+    active_state = state;
+    defer active_state = null;
+    return a.DialogBoxParamW(instance, a.resource(id), state.parent, proc, a.param(state));
+}
 fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
+    const state = active_state orelse return 0;
     if (msg == 0x110) {
-        if (lp == 0) return 0;
-        _ = a.SetWindowLongPtrW(hwnd, -21, lp);
-        const state: *State = @ptrFromInt(@as(usize, @bitCast(lp)));
+        if (state.hwnd != null or hwnd == null or lp != a.param(state)) return 0;
+        state.hwnd = hwnd;
         init(hwnd, state);
         return 1;
     }
-    const p = a.GetWindowLongPtrW(hwnd, -21);
-    if (p == 0) return 0;
-    const state: *State = @ptrFromInt(@as(usize, @bitCast(p)));
+    if (state.hwnd == null or hwnd != state.hwnd) return 0;
     if (msg == 0x111) {
         const id = a.low(wp);
         if (id == 1 or id == 2) {
@@ -243,8 +250,8 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
     if (msg == 0x4e and lp != 0) {
         const hdr: *const a.NMHDR = @ptrFromInt(@as(usize, @bitCast(lp)));
         const code: i32 = @bitCast(hdr.code);
-        if (code == -759 and (hdr.id == 1020 or hdr.id == 1033)) hint(hwnd, state);
-        if (state.kind == .about and (code == -2 or code == -4) and (hdr.id == 1026 or hdr.id == 1035)) {
+        if (code == -759 and (hdr.id == 1020 or hdr.id == 1033) and hdr.hwnd == a.GetDlgItem(hwnd, @intCast(hdr.id))) hint(hwnd, state);
+        if (state.kind == .about and (code == -2 or code == -4) and (hdr.id == 1026 or hdr.id == 1035) and hdr.hwnd == a.GetDlgItem(hwnd, @intCast(hdr.id))) {
             const url = if (hdr.id == 1026) website else privacy;
             if (@intFromPtr(a.ShellExecuteW(hwnd, w("open"), url, null, null, 1)) <= 32)
                 _ = a.MessageBoxW(hwnd, url, w("Everon"), 0x40);
@@ -255,19 +262,19 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
 }
 pub fn showSettings(instance: H, parent: H, settings: *cfg.Settings) bool {
     var state = State{ .settings = settings.*, .parent = parent, .kind = .settings };
-    if (a.DialogBoxParamW(instance, a.resource(102), parent, proc, a.param(&state)) != 1) return false;
+    if (runDialog(instance, 102, &state) != 1) return false;
     settings.* = state.settings;
     return true;
 }
 pub fn quick(instance: H, parent: H, settings: *cfg.Settings, until: bool) bool {
     var state = State{ .settings = settings.*, .parent = parent, .kind = if (until) .until else .duration };
-    if (a.DialogBoxParamW(instance, a.resource(if (until) 105 else 104), parent, proc, a.param(&state)) != 1) return false;
+    if (runDialog(instance, if (until) 105 else 104, &state) != 1) return false;
     settings.timer = state.settings.timer;
     return true;
 }
 pub fn about(instance: H, parent: H, lang: Lang) void {
     var state = State{ .settings = .{ .language = lang }, .parent = parent, .kind = .about };
-    if (a.DialogBoxParamW(instance, a.resource(103), parent, proc, a.param(&state)) == -1) {
+    if (runDialog(instance, 103, &state) == -1) {
         var t: a.Text = .{};
         for ([_]S{.AboutVersion,.AboutTagline,.AboutLicense,.AboutWebsite,.AboutPrivacy}) |id| {
             t.add(l.get(lang, id)); t.add(w("\n"));

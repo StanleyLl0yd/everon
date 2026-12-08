@@ -125,12 +125,7 @@ pub const Settings = struct {
         if (read(u32, key, w("TimerMode"), rrf_dword)) |value| self.timer.mode = @enumFromInt(value);
         if (read(u32, key, w("TimerDuration"), rrf_dword)) |value| self.timer.duration_minutes = value;
         if (read(timers.SystemTime, key, w("TimerUntilTime"), rrf_binary)) |value| self.timer.until_time = value;
-        if (read(timers.SystemTime, key, w("TimerStartTime"), rrf_binary)) |value| self.timer.start_time = value;
-        if (read(u64, key, w("TimerEndUtc"), rrf_qword)) |value| {
-            self.timer.end_utc = value;
-        } else {
-            self.timer.recoverLegacyDuration();
-        }
+        if (read(u64, key, w("TimerEndUtc"), rrf_qword)) |value| self.timer.end_utc = value;
         if (!self.timer.valid()) self.timer = .{ .until_time = timers.localNow() };
         return self;
     }
@@ -140,7 +135,7 @@ pub const Settings = struct {
         const key = create(key_path) orelse return false;
         defer _ = RegCloseKey(key);
 
-        // Attempt every field even if one write fails, as in v2.8.2.
+        // Attempt every field even if one write fails, to avoid leaving unrelated fields unsaved.
         var ok = true;
         ok = write(key, w("PeriodSec"), reg_dword, self.period_sec) and ok;
         ok = write(key, w("VkKey"), reg_dword, @as(u32, self.virtual_key)) and ok;
@@ -155,7 +150,6 @@ pub const Settings = struct {
         ok = write(key, w("TimerMode"), reg_dword, @intFromEnum(self.timer.mode)) and ok;
         ok = write(key, w("TimerDuration"), reg_dword, self.timer.duration_minutes) and ok;
         ok = write(key, w("TimerUntilTime"), reg_binary, self.timer.until_time) and ok;
-        ok = write(key, w("TimerStartTime"), reg_binary, self.timer.start_time) and ok;
         const end: u64 = if (self.enabled and self.timer.mode != .indefinite) self.timer.end_utc else 0;
         ok = write(key, w("TimerEndUtc"), reg_qword, end) and ok;
         if (ok) self.dirty = false;
@@ -297,7 +291,7 @@ test "persisted fields and runtime-only deadline have separate dirty state" {
     try std.testing.expect(!validPeriod(0) and !validPeriod(86401));
 }
 
-test "legacy registry round trip and corrupted data" {
+test "settings round trip and corrupted data" {
     var ascii: [96]u8 = undefined;
     const key_name = try std.fmt.bufPrint(&ascii, "Software\\Everon\\Tests\\Zig-{d}", .{GetCurrentProcessId()});
     var wide: [96]u16 = undefined;
@@ -331,14 +325,15 @@ test "legacy registry round trip and corrupted data" {
     try std.testing.expectEqual(settings.timer.end_utc, loaded.timer.end_utc);
     try std.testing.expectEqual(@as(u64, 0), loaded.timer.monotonic_deadline_ms);
 
-    // Remove UTC deadline to exercise historical duration recovery.
+    // A missing deadline must not renew an active timer.
     {
         const key = create(test_path.ptr) orelse return error.RegistryCreateFailed;
         defer _ = RegCloseKey(key);
         try std.testing.expectEqual(@as(i32, 0), RegDeleteValueW(key, w("TimerEndUtc")));
     }
     loaded = Settings.load(test_path.ptr);
-    try std.testing.expect(loaded.timer.end_utc != 0);
+    try std.testing.expectEqual(@as(u64,0), loaded.timer.end_utc);
+    try std.testing.expect(loaded.timer.expired());
 
     {
         const key = create(test_path.ptr) orelse return error.RegistryCreateFailed;
@@ -355,7 +350,7 @@ test "legacy registry round trip and corrupted data" {
     try std.testing.expect(!loaded.hotkey.enabled);
 }
 
-test "autostart path tokens match legacy quoting rules" {
+test "autostart path token parsing" {
     try std.testing.expect(std.mem.eql(u16, executableToken(w("\"C:\\Some Folder\\Everon.exe\" /argument")), w("C:\\Some Folder\\Everon.exe")));
     try std.testing.expect(std.mem.eql(u16, executableToken(w("C:\\Everon.exe /argument")), w("C:\\Everon.exe")));
     try std.testing.expectEqual(@as(usize, 0), executableToken(w("\"C:\\Everon.exe")).len);

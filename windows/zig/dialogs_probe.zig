@@ -137,6 +137,8 @@ fn drive() void {
     if (stage == 0) {
         const hwnd = find(control, null) orelse return;
         primary = hwnd;
+        // Repeated initialization must not replace the live dialog state.
+        _ = a.SendMessageW(hwnd, 0x110, 0, 1);
         switch (scenario) {
             .about => {
                 checkAbout(hwnd);

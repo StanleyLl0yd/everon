@@ -133,7 +133,6 @@ pub const Timer = struct {
     mode: Mode = .indefinite,
     duration_minutes: u32 = 60,
     until_time: SystemTime = .{},
-    start_time: SystemTime = .{},
     end_utc: u64 = 0,
     monotonic_deadline_ms: u64 = 0,
 
@@ -147,7 +146,6 @@ pub const Timer = struct {
     }
 
     pub fn clearDeadline(self: *Timer) void {
-        self.start_time = .{};
         self.end_utc = 0;
         self.monotonic_deadline_ms = 0;
     }
@@ -155,41 +153,19 @@ pub const Timer = struct {
     pub fn start(self: *Timer) void {
         self.clearDeadline();
         if (!self.valid() or self.mode == .indefinite) return;
-        self.start_time = localNow();
         if (self.mode == .duration) {
             const ms = @as(u64, self.duration_minutes) * 60_000;
             self.end_utc = utcNow() +| (ms * ticks_per_ms);
             self.monotonic_deadline_ms = tickNow() +| ms;
         } else {
-            self.end_utc = nextUntilUtc(self.start_time, self.until_time, localToUtc);
+            self.end_utc = nextUntilUtc(localNow(), self.until_time, localToUtc);
         }
-    }
-
-    // The old registry schema can lack TimerEndUtc.
-    pub fn recoverLegacyDuration(self: *Timer) void {
-        if (self.mode != .duration or !self.valid() or self.start_time.year == 0) return;
-        const utc = localToUtc(self.start_time) orelse return;
-        const ft = utcFileTime(utc);
-        if (ft != 0) self.end_utc = ft +| (@as(u64, self.duration_minutes) * 60_000 * ticks_per_ms);
-    }
-
-    fn resolveUtc(self: Timer, now: u64) u64 {
-        if (self.end_utc != 0) return self.end_utc;
-        if (!self.valid()) return 0;
-        if (self.mode == .duration) {
-            var recovered = self;
-            recovered.recoverLegacyDuration();
-            if (recovered.end_utc != 0) return recovered.end_utc;
-            return now +| (@as(u64, self.duration_minutes) * 60_000 * ticks_per_ms);
-        }
-        if (self.mode == .until_time) return nextUntilUtc(localNow(), self.until_time, localToUtc);
-        return 0;
     }
 
     pub fn restoreDeadline(self: *Timer) void {
         if (self.mode != .duration or self.monotonic_deadline_ms != 0) return;
         const now = utcNow();
-        const ms = remainingUtc(self.resolveUtc(now), now);
+        const ms = remainingUtc(self.end_utc, now);
         if (ms != 0) self.monotonic_deadline_ms = tickNow() +| ms;
     }
 
@@ -199,7 +175,7 @@ pub const Timer = struct {
             return @intCast(@min(self.monotonic_deadline_ms -| tickNow(), infinite));
         }
         const now = utcNow();
-        return remainingUtc(self.resolveUtc(now), now);
+        return remainingUtc(self.end_utc, now);
     }
 
     pub fn remainingSeconds(self: Timer) u32 {
@@ -283,6 +259,11 @@ test "invalid FILETIME deadlines expire without overflow or monotonic restoratio
     try std.testing.expect(validDeadline(std.math.maxInt(i64)));
     try std.testing.expectEqual(infinite, remainingUtc(std.math.maxInt(i64), 0));
     try std.testing.expectEqual(@as(u32,0), remainingUtc(std.math.maxInt(u64), 0));
+    for ([_]Mode{.duration,.until_time}) |mode| {
+        var missing: Timer = .{ .mode = mode };
+        missing.restoreDeadline();
+        try std.testing.expect(missing.expired());
+    }
     for ([_]Mode{.duration,.until_time}) |mode| {
         var corrupted: Timer = .{ .mode = mode, .end_utc = 0x8000000000000000 };
         corrupted.restoreDeadline();

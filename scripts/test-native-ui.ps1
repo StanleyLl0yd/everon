@@ -262,7 +262,7 @@ public static class EveronRuntimeProbe {
 $report = Join-Path $EvidenceDir 'runtime-summary.json'
 $os = [Environment]::OSVersion.Version.ToString()
 if ([EveronRuntimeProbe]::GetShellWindow() -eq [IntPtr]::Zero) {
-    [ordered]@{ status='SKIPPED'; reason='No Explorer shell window in the runner session'; os=$os } |
+    [ordered]@{ status='FAIL'; reason='No Explorer shell window in the runner session'; os=$os } |
         ConvertTo-Json | Tee-Object -FilePath $report
     throw 'Explorer shell required for native UI tests'
 }
@@ -766,7 +766,7 @@ try {
     }
     # Never remove the existing Tests subkey; only the disposable profile values.
     if (Test-Path $key) {
-        foreach ($name in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled','Hotkey','PeriodSec','Language','AllowDisplayOnBattery','TimerDuration','TimerUntilTime','TimerStartTime','TimerEndUtc')) {
+        foreach ($name in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled','Hotkey','PeriodSec','Language','AllowDisplayOnBattery','TimerDuration','TimerUntilTime','TimerEndUtc')) {
             if ($name -in @((Get-Item $key).GetValueNames())) { Remove-ItemProperty $key -Name $name }
         }
         if (-not $hadKey -and @(Get-ChildItem $key).Count -eq 0) { Remove-Item $key }

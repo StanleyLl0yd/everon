@@ -361,13 +361,7 @@ pub fn main() u8 {
     if (app.hwnd == null) return 1;
     defer { if (!app.closing) _ = DestroyWindow(app.hwnd); }
     if (!app.tray.add(app.hwnd,app.instance,app.settings.enabled)) { app.warn(.ErrorTrayIcon); return 1; }
-    if (app.settings.enabled) {
-        if (app.settings.timer.mode != .indefinite and app.settings.timer.end_utc == 0) {
-            app.settings.timer.start();
-            app.settings.dirty = true;
-            app.save();
-        } else app.settings.timer.restoreDeadline();
-    }
+    if (app.settings.enabled) app.settings.timer.restoreDeadline();
     app.ac = RegisterPowerSettingNotification(app.hwnd,&source_guid,0);
     app.saver = RegisterPowerSettingNotification(app.hwnd,&saver_guid,0);
     app.ready = true;
