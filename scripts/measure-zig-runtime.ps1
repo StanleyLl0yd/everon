@@ -115,6 +115,23 @@ public static class EveronRuntimeProbe {
         return OwnWindow(dialog,pid) && OwnWindow(control,pid) &&
             SendMessageTimeoutW(control,0x00F0,UIntPtr.Zero,IntPtr.Zero,0x22,1000,out result) != IntPtr.Zero && result.ToUInt64() == 1;
     }
+    public static bool SelectCombo(IntPtr dialog, int id, int pid, uint index) {
+        var control = GetDlgItem(dialog,id);
+        UIntPtr result;
+        if (!OwnWindow(dialog,pid) || !OwnWindow(control,pid)) return false;
+        if (SendMessageTimeoutW(control,0x14e,(UIntPtr)index,IntPtr.Zero,0x22,1000,out result) == IntPtr.Zero ||
+            result.ToUInt64() != index) return false;
+        if (SendMessageTimeoutW(dialog,0x111,(UIntPtr)(uint)(0x10000|id),control,0x22,1000,out result) == IntPtr.Zero) return false;
+        return SendMessageTimeoutW(control,0x147,UIntPtr.Zero,IntPtr.Zero,0x22,1000,out result) != IntPtr.Zero && result.ToUInt64() == index;
+    }
+    public static bool SetChecked(IntPtr dialog, int id, int pid, bool value) {
+        var control = GetDlgItem(dialog,id);
+        UIntPtr result;
+        if (!OwnWindow(dialog,pid) || !OwnWindow(control,pid)) return false;
+        return SendMessageTimeoutW(control,0x00F1,value ? (UIntPtr)1 : UIntPtr.Zero,IntPtr.Zero,0x22,1000,out result) != IntPtr.Zero &&
+            SendMessageTimeoutW(control,0x00F0,UIntPtr.Zero,IntPtr.Zero,0x22,1000,out result) != IntPtr.Zero &&
+            result.ToUInt64() == (value ? 1UL : 0UL);
+    }
     [DllImport("user32.dll", SetLastError=true)] private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
     [DllImport("user32.dll", SetLastError=true)] private static extern bool UnregisterHotKey(IntPtr window, int id);
     public static int ProbeHotkey(uint modifiers, uint key) {
@@ -258,6 +275,58 @@ function Test-SettingsLifecycle($process, [IntPtr]$window, [string]$exe, [string
         secondInstance=$secondInstance; retainedMutex=$mutexExists; legacyEvidence=$legacyEvidence
         cancel='PASS'; accept='PASS'; registry='PASS'
     }
+}
+
+function Open-OwnedSettings($process, [IntPtr]$window) {
+    if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
+        -not [EveronRuntimeProbe]::PostMessageW($window,0x8002,[UIntPtr]::Zero,[IntPtr]::Zero)) {
+        throw 'Cannot open owned settings'
+    }
+    return Wait-OwnedSettings $process $window
+}
+function Close-OwnedSettings($process, [IntPtr]$window, [IntPtr]$dialog, [bool]$accept) {
+    $id = if ($accept) { 1 } else { 2 }
+    if (-not [EveronRuntimeProbe]::OwnWindow($dialog,$process.Id) -or
+        -not [EveronRuntimeProbe]::PostMessageW($dialog,0x111,[UIntPtr]$id,[IntPtr]::Zero)) {
+        throw 'Cannot close owned settings'
+    }
+    Wait-Responsive $process $window
+}
+function Assert-Language($process, [IntPtr]$dialog, [int]$index, [string]$label) {
+    if (-not [EveronRuntimeProbe]::SelectCombo($dialog,1005,$process.Id,$index)) { throw "Cannot select language index $index" }
+    $actual = [EveronRuntimeProbe]::ReadText($dialog,1000,$process.Id)
+    if ($actual -cne $label) { throw "Localized language label mismatch: expected='$label', actual='$actual'" }
+}
+function Test-LanguageAutoStart($process, [IntPtr]$window, [string]$exe) {
+    $dialog = Open-OwnedSettings $process $window
+    $labels = @('Language:','Язык:','Langue:','Sprache:','Lingua:','Idioma:')
+    for ($i=0; $i -lt $labels.Count; $i++) {
+        Assert-Language $process $dialog $i $labels[$i]
+    }
+    if (-not [EveronRuntimeProbe]::SetChecked($dialog,1004,$process.Id,$true)) { throw 'Cannot stage autostart' }
+    Close-OwnedSettings $process $window $dialog $false
+    if ((Get-ItemPropertyValue $key -Name Language) -ne 'en' -or
+        ((Test-Path $run) -and 'Everon' -in @((Get-Item $run).GetValueNames()))) {
+        throw 'Cancel persisted staged language or autostart'
+    }
+    $dialog = Open-OwnedSettings $process $window
+    if ([EveronRuntimeProbe]::ReadText($dialog,1000,$process.Id) -cne 'Language:' -or
+        [EveronRuntimeProbe]::Checked($dialog,1004,$process.Id)) { throw 'Cancelled language/autostart leaked into live settings' }
+    Assert-Language $process $dialog 3 'Sprache:'
+    if (-not [EveronRuntimeProbe]::SetChecked($dialog,1004,$process.Id,$true)) { throw 'Cannot enable autostart' }
+    Close-OwnedSettings $process $window $dialog $true
+    if ((Get-ItemPropertyValue $key -Name Language) -ne 'de') { throw 'Accepted language not persisted' }
+    $command = Get-ItemPropertyValue $run -Name Everon
+    if ($command -ne ('"' + $exe + '"')) { throw 'Autostart command is not the exact quoted executable path' }
+    $dialog = Open-OwnedSettings $process $window
+    if ([EveronRuntimeProbe]::ReadText($dialog,1000,$process.Id) -cne 'Sprache:' -or
+        -not [EveronRuntimeProbe]::Checked($dialog,1004,$process.Id)) { throw 'Accepted language/autostart not restored in dialog' }
+    Assert-Language $process $dialog 0 'Language:'
+    if (-not [EveronRuntimeProbe]::SetChecked($dialog,1004,$process.Id,$false)) { throw 'Cannot disable autostart' }
+    Close-OwnedSettings $process $window $dialog $true
+    if ((Get-ItemPropertyValue $key -Name Language) -ne 'en' -or
+        'Everon' -in @((Get-Item $run).GetValueNames())) { throw 'Language/autostart restoration failed' }
+    return [ordered]@{ allSixNativeLabels='PASS'; cancel='PASS'; accept='PASS'; quotedPath='PASS'; disable='PASS' }
 }
 
 function Wait-OwnedMain($process) {
@@ -526,6 +595,7 @@ try {
                 if ($enabled -eq 0 -and $entry.mode -in @('C++','ReleaseSafe')) {
                     try {
                         $uiResult = Test-SettingsLifecycle $process $window $exe $entry.mode
+                        $uiResult.languageAutoStart = Test-LanguageAutoStart $process $window $exe
                         $uiStatus = if ($uiResult.secondInstance -eq 'KNOWN_LEGACY_DEFECT') {'KNOWN_LEGACY_DEFECT'} else {'PASS'}
                         $uiRows += [pscustomobject]@{ mode=$entry.mode; sha256=$row.sha256; status=$uiStatus; checks=$uiResult }
                     } catch {
@@ -571,6 +641,10 @@ try {
     $failures += [pscustomobject]@{ mode='harness'; reason=$_.Exception.Message }
     throw
 } finally {
+    # The preflight rejects an existing Everon Run value, so remove only our disposable test entry.
+    if ((Test-Path $run) -and 'Everon' -in @((Get-Item $run).GetValueNames())) {
+        Remove-ItemProperty $run -Name Everon
+    }
     # Never remove the existing Tests subkey; only the disposable profile values.
     if (Test-Path $key) {
         foreach ($name in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled','Hotkey','PeriodSec','Language','AllowDisplayOnBattery','TimerDuration','TimerUntilTime','TimerStartTime','TimerEndUtc')) {
