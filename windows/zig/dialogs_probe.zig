@@ -18,17 +18,28 @@ extern "user32" fn IsWindowVisible(H) callconv(.c) i32;
 extern "user32" fn GetWindow(H, u32) callconv(.c) H;
 extern "user32" fn GetClassNameW(H, [*]u16, i32) callconv(.c) i32;
 extern "user32" fn GetDlgItemTextW(H, i32, [*]u16, i32) callconv(.c) u32;
+extern "user32" fn GetWindowTextW(H, [*]u16, i32) callconv(.c) i32;
 extern "user32" fn SetTimer(H, usize, u32, TimerProc) callconv(.c) usize;
 extern "user32" fn KillTimer(H, usize) callconv(.c) i32;
 extern "user32" fn PostMessageW(H, u32, usize, isize) callconv(.c) i32;
 
 const Case = enum { duration_cancel, duration_min, duration_max, duration_low_invalid, duration_high_invalid, until_cancel, until_accept, about };
 const Search = struct { control: i32, owner: H = null, result: H = null };
+const LinkItem = extern struct {
+    mask: u32 = 0xb,
+    index: i32 = 0,
+    state: u32 = 0,
+    state_mask: u32 = 2,
+    id: [48]u16 = @splat(0),
+    url: [2084]u16 = @splat(0),
+};
+comptime { if (@sizeOf(LinkItem) != 4280) @compileError("Unexpected LITEM layout"); }
 var scenario: Case = .duration_cancel;
 var language: l.Language = .english;
 var stage: u8 = 0;
 var deadline: u64 = 0;
 var observed_warning: bool = false;
+var active_timer: usize = 0;
 
 fn classEquals(hwnd: H, expected: []const u16) bool {
     var buf: [64]u16 = undefined;
@@ -52,6 +63,11 @@ fn textEquals(hwnd: H, id: i32, expected: []const u16) bool {
     const n = GetDlgItemTextW(hwnd, id, &buf, buf.len);
     return std.mem.eql(u16, buf[0..n], expected);
 }
+fn titleEquals(hwnd: H, expected: []const u16) bool {
+    var buf: [256]u16 = undefined;
+    const n = GetWindowTextW(hwnd, &buf, buf.len);
+    return n > 0 and std.mem.eql(u16, buf[0..@intCast(n)], expected);
+}
 fn require(ok: bool, code: u32) void {
     if (!ok) ExitProcess(code);
 }
@@ -62,6 +78,7 @@ fn setMinutes(hwnd: H, minutes: u32) void {
     require(a.SetDlgItemInt(hwnd, 1031, minutes, 0) != 0, 81);
 }
 fn checkAbout(hwnd: H) void {
+    require(titleEquals(hwnd, l.get(language, .AboutTitle)), 79);
     require(textEquals(hwnd, 1022, l.get(language, .AboutVersion)), 82);
     require(textEquals(hwnd, 1023, l.get(language, .AboutTagline)), 83);
     require(textEquals(hwnd, 1024, w("Stanley Lloyd")), 84);
@@ -70,10 +87,16 @@ fn checkAbout(hwnd: H) void {
         const control = a.GetDlgItem(hwnd, id);
         require(control != null and classEquals(control, w("SysLink")), 86);
         require((a.GetWindowLongPtrW(control, -16) & 0x10000) != 0, 87);
+        var item: LinkItem = .{};
+        require(a.SendMessageW(control, 0x703, 0, a.param(&item)) != 0, 70);
+        const expected = if (id == 1026) w("https://stanleyll0yd.github.io/apps/everon/") else w("https://stanleyll0yd.github.io/apps/everon/privacy/");
+        const end = std.mem.indexOfScalar(u16, &item.url, 0) orelse ExitProcess(71);
+        require(std.mem.eql(u16, item.url[0..end], expected) and (item.state & 2) != 0, 72);
     }
     require(textEquals(hwnd, 1, l.get(language, .ButtonOK)), 88);
 }
-fn drive(_: H, _: u32, _: usize, _: u32) callconv(.c) void {
+fn drive(_: H, _: u32, timer: usize, _: u32) callconv(.c) void {
+    if (timer != active_timer) return;
     require(tm.tickNow() < deadline, 90);
     const control: i32 = switch (scenario) {
         .about => 1022,
@@ -89,6 +112,7 @@ fn drive(_: H, _: u32, _: usize, _: u32) callconv(.c) void {
                 command(hwnd, 1);
             },
             .until_cancel, .until_accept => {
+                require(titleEquals(hwnd, l.get(language, .QuickUntilTitle)), 73);
                 require(textEquals(hwnd, 1032, l.get(language, .QuickUntilLabel)), 91);
                 const picker = a.GetDlgItem(hwnd, 1033);
                 require(classEquals(picker, w("SysDateTimePick32")), 92);
@@ -102,6 +126,7 @@ fn drive(_: H, _: u32, _: usize, _: u32) callconv(.c) void {
                 command(hwnd, if (scenario == .until_cancel) 2 else 1);
             },
             else => {
+                require(titleEquals(hwnd, l.get(language, .QuickDurationTitle)), 74);
                 require(textEquals(hwnd, 1030, l.get(language, .QuickDurationLabel)), 94);
                 var valid: i32 = 0;
                 require(a.GetDlgItemInt(hwnd, 1031, &valid, 0) == 30 and valid != 0, 95);
@@ -119,6 +144,7 @@ fn drive(_: H, _: u32, _: usize, _: u32) callconv(.c) void {
         }
     } else if (stage == 1) {
         const warning = find(1, hwnd) orelse return;
+        require(titleEquals(warning, l.get(language, .ErrorInvalidTimerTitle)), 75);
         observed_warning = true;
         stage = 2;
         command(warning, 1);
@@ -137,9 +163,11 @@ fn start(which: Case, lang: l.Language) usize {
     deadline = tm.tickNow() + 10000;
     const timer = SetTimer(null, 0, 50, drive);
     require(timer != 0, 96);
+    active_timer = timer;
     return timer;
 }
 fn stop(timer: usize) void {
+    active_timer = 0;
     require(KillTimer(null, timer) != 0, 97);
     require(stage == 3, 98);
 }

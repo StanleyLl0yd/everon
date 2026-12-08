@@ -87,7 +87,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native dialog probe build failed' }
           & ./zig-out/dialogs-probe.exe
           if ($LASTEXITCODE -ne 0) { throw "Native dialog probe failed: $LASTEXITCODE" }
-          Write-Host 'PASS: duration cancel/min/max/invalid low/invalid high, until cancel/accept, About all six languages and native SysLink tab stops'
+          Write-Host 'PASS: duration cancel/min/max/invalid low/invalid high, until cancel/accept, About all six languages and native SysLink URLs/tab stops'
       - name: Build native Windows executable candidates
         shell: pwsh
         run: |
