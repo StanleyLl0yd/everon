@@ -177,13 +177,17 @@ fn drive() void {
     } else if (stage == 1) {
         const hwnd = primary orelse ExitProcess(76);
         require(IsWindow(hwnd) != 0, 76);
-        const warning = find(1, hwnd) orelse return;
+        const warning = find(1, hwnd) orelse find(2, hwnd) orelse return;
         require(warning != hwnd and IsWindowEnabled(hwnd) == 0, 77);
         require(titleEquals(warning, l.get(language, .ErrorInvalidTimerTitle)), 75);
+        // A single-button MessageBox can expose IDCANCEL instead of IDOK.
+        const button_id: i32 = if (a.GetDlgItem(warning, 1) != null) 1 else 2;
+        const button = a.GetDlgItem(warning, button_id);
+        require(button != null and classEquals(button, w("Button")) and IsWindowVisible(button) != 0 and IsWindowEnabled(button) != 0, 78);
         warning_window = warning;
         observed_warning = true;
         stage = 2;
-        command(warning, 1);
+        require(PostMessageW(warning, 0x111, @intCast(button_id), @bitCast(@intFromPtr(button))) != 0, 80);
     } else if (stage == 2) {
         const hwnd = primary orelse ExitProcess(76);
         require(IsWindow(hwnd) != 0, 76);
