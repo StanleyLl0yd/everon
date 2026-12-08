@@ -421,9 +421,12 @@ function Test-TimerLifecycle([string]$exe) {
             New-ItemProperty $key -Name TimerMode -Value $timerMode -PropertyType DWord -Force | Out-Null
             New-ItemProperty $key -Name TimerDuration -Value 5 -PropertyType DWord -Force | Out-Null
             if ($scenario -like 'corrupt-*') {
-                $registry = Get-Item $key
+                $registry = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Everon',$true)
+                if ($null -eq $registry) { throw 'Disposable Everon registry key unavailable' }
                 try {
                     $registry.SetValue('TimerEndUtc',[long]::MinValue,[Microsoft.Win32.RegistryValueKind]::QWord)
+                    if ($registry.GetValueKind('TimerEndUtc') -ne [Microsoft.Win32.RegistryValueKind]::QWord -or
+                        $registry.GetValue('TimerEndUtc') -ne [long]::MinValue) { throw 'Corrupt QWORD fixture was not persisted' }
                 } finally {
                     $registry.Dispose()
                 }
