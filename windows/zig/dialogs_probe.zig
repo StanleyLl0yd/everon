@@ -16,6 +16,8 @@ extern "kernel32" fn CreateThread(?*anyopaque, usize, ThreadProc, ?*anyopaque, u
 extern "kernel32" fn WaitForSingleObject(H, u32) callconv(.c) u32;
 extern "kernel32" fn CloseHandle(H) callconv(.c) i32;
 extern "kernel32" fn Sleep(u32) callconv(.c) void;
+extern "kernel32" fn GetStdHandle(u32) callconv(.c) H;
+extern "kernel32" fn WriteFile(H, [*]const u8, u32, *u32, ?*anyopaque) callconv(.c) i32;
 extern "comctl32" fn InitCommonControlsEx(*const Controls) callconv(.c) i32;
 extern "user32" fn EnumThreadWindows(u32, EnumProc, isize) callconv(.c) i32;
 extern "user32" fn IsWindowVisible(H) callconv(.c) i32;
@@ -24,6 +26,7 @@ extern "user32" fn GetClassNameW(H, [*]u16, i32) callconv(.c) i32;
 extern "user32" fn GetDlgItemTextW(H, i32, [*]u16, i32) callconv(.c) u32;
 extern "user32" fn GetWindowTextW(H, [*]u16, i32) callconv(.c) i32;
 extern "user32" fn IsWindowEnabled(H) callconv(.c) i32;
+extern "user32" fn IsWindow(H) callconv(.c) i32;
 extern "user32" fn PostMessageW(H, u32, usize, isize) callconv(.c) i32;
 
 const Case = enum { duration_cancel, duration_min, duration_max, duration_low_invalid, duration_high_invalid, until_cancel, until_accept, about };
@@ -43,6 +46,8 @@ var stage: u8 = 0;
 var deadline: u64 = 0;
 var observed_warning: bool = false;
 var gui_thread: u32 = 0;
+var primary: H = null;
+var warning_window: H = null;
 
 fn classEquals(hwnd: H, expected: []const u16) bool {
     var buf: [64]u16 = undefined;
@@ -71,14 +76,39 @@ fn titleEquals(hwnd: H, expected: []const u16) bool {
     const n = GetWindowTextW(hwnd, &buf, buf.len);
     return n > 0 and std.mem.eql(u16, buf[0..@intCast(n)], expected);
 }
+fn log(comptime format: []const u8, args: anytype) void {
+    var buffer: [512]u8 = undefined;
+    const message = std.fmt.bufPrint(&buffer, format, args) catch return;
+    var written: u32 = 0;
+    _ = WriteFile(GetStdHandle(@bitCast(@as(i32, -12))), message.ptr, @intCast(message.len), &written, null);
+}
+fn describe(hwnd: H, _: isize) callconv(.c) i32 {
+    var class: [64]u16 = undefined;
+    const length = GetClassNameW(hwnd, &class, class.len);
+    log("window=0x{x} owner=0x{x} visible={d} enabled={d} class32770={d} expectedWarningTitle={d} IDOK=0x{x} IDCANCEL=0x{x} duration=0x{x}\n", .{
+        @intFromPtr(hwnd), @intFromPtr(GetWindow(hwnd, 4)), IsWindowVisible(hwnd), IsWindowEnabled(hwnd),
+        @intFromBool(length > 0 and std.mem.eql(u16, class[0..@intCast(length)], w("#32770"))),
+        @intFromBool(titleEquals(hwnd, l.get(language, .ErrorInvalidTimerTitle))),
+        @intFromPtr(a.GetDlgItem(hwnd, 1)), @intFromPtr(a.GetDlgItem(hwnd, 2)), @intFromPtr(a.GetDlgItem(hwnd, 1031)),
+    });
+    return 1;
+}
 fn require(ok: bool, code: u32) void {
-    if (!ok) ExitProcess(code);
+    if (!ok) {
+        log("dialog probe failure: {s} language={s} stage={d} code={d} primary=0x{x} warning=0x{x}\n", .{
+            @tagName(scenario), @tagName(language), stage, code, @intFromPtr(primary), @intFromPtr(warning_window),
+        });
+        if (gui_thread != 0) _ = EnumThreadWindows(gui_thread, describe, 0);
+        ExitProcess(code);
+    }
 }
 fn command(hwnd: H, id: usize) void {
     require(PostMessageW(hwnd, 0x111, id, 0) != 0, 80);
 }
 fn setMinutes(hwnd: H, minutes: u32) void {
     require(a.SetDlgItemInt(hwnd, 1031, minutes, 0) != 0, 81);
+    var valid: i32 = 0;
+    require(a.GetDlgItemInt(hwnd, 1031, &valid, 0) == minutes and valid != 0, 89);
 }
 fn checkAbout(hwnd: H) void {
     require(titleEquals(hwnd, l.get(language, .AboutTitle)), 79);
@@ -104,8 +134,9 @@ fn drive() void {
         .until_cancel, .until_accept => 1033,
         else => 1031,
     };
-    const hwnd = find(control, null) orelse return;
     if (stage == 0) {
+        const hwnd = find(control, null) orelse return;
+        primary = hwnd;
         switch (scenario) {
             .about => {
                 checkAbout(hwnd);
@@ -144,13 +175,19 @@ fn drive() void {
             },
         }
     } else if (stage == 1) {
+        const hwnd = primary orelse ExitProcess(76);
+        require(IsWindow(hwnd) != 0, 76);
         const warning = find(1, hwnd) orelse return;
+        require(warning != hwnd and IsWindowEnabled(hwnd) == 0, 77);
         require(titleEquals(warning, l.get(language, .ErrorInvalidTimerTitle)), 75);
+        warning_window = warning;
         observed_warning = true;
         stage = 2;
         command(warning, 1);
     } else if (stage == 2) {
-        if (find(1, hwnd) != null or IsWindowEnabled(hwnd) == 0) return;
+        const hwnd = primary orelse ExitProcess(76);
+        require(IsWindow(hwnd) != 0, 76);
+        if (IsWindow(warning_window) != 0 or IsWindowEnabled(hwnd) == 0) return;
         setMinutes(hwnd, 47);
         stage = 3;
         command(hwnd, 1);
@@ -173,6 +210,8 @@ fn start(which: Case, lang: l.Language) H {
     language = lang;
     stage = 0;
     observed_warning = false;
+    primary = null;
+    warning_window = null;
     gui_thread = GetCurrentThreadId();
     deadline = tm.tickNow() + 10000;
     return CreateThread(null, 0, worker, null, 0, null) orelse ExitProcess(96);
@@ -181,6 +220,7 @@ fn stop(thread: H) void {
     require(WaitForSingleObject(thread, 15000) == 0, 97);
     require(CloseHandle(thread) != 0, 99);
     require(stage == 3, 98);
+    log("dialog probe PASS: {s} language={s}\n", .{ @tagName(scenario), @tagName(language) });
 }
 pub fn main() u8 {
     if (InitCommonControlsEx(&.{}) == 0) return 1;
