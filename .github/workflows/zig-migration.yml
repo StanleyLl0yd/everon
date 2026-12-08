@@ -212,6 +212,46 @@ jobs:
         env:
           COMPARISON_REPETITIONS: ${{ inputs.comparison_repetitions || '1' }}
         run: ./scripts/measure-zig-runtime.ps1 -ComparisonRepetitions ([int]$env:COMPARISON_REPETITIONS)
+      - name: Verify ReleaseSafe reproducibility in an isolated source and cache
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = Get-Item zig-out/Everon-ReleaseSafe.exe
+          $expected = (Get-FileHash $candidate.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $commit = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to resolve checked-out commit' }
+          $root = Join-Path $env:RUNNER_TEMP ("everon-repro-" + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          try {
+            Copy-Item windows -Destination $root -Recurse
+            Copy-Item src -Destination $root -Recurse
+            Push-Location $root
+            try {
+              New-Item -ItemType Directory -Path zig-out | Out-Null
+              zig build-exe windows/zig/main.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 --cache-dir .zig-cache --global-cache-dir .zig-global-cache "-femit-bin=zig-out/Everon-ReleaseSafe.exe"
+              if ($LASTEXITCODE -ne 0) { throw 'Isolated ReleaseSafe build failed' }
+              $rebuilt = Get-Item zig-out/Everon-ReleaseSafe.exe
+              $actual = (Get-FileHash $rebuilt.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              $length = $rebuilt.Length
+            } finally {
+              Pop-Location
+            }
+            $match = $expected -ceq $actual -and $candidate.Length -eq $length
+            [ordered]@{
+              commit = $commit
+              target = 'x86_64-windows.win10'
+              zig = '0.17.1'
+              mode = 'ReleaseSafe'
+              original_sha256 = $expected
+              isolated_sha256 = $actual
+              original_bytes = $candidate.Length
+              isolated_bytes = $length
+              identical = $match
+            } | ConvertTo-Json | Tee-Object zig-evidence/reproducibility.json
+            if (-not $match) { throw 'ReleaseSafe binaries are not byte-identical across isolated source/cache paths' }
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
       - name: Report compact experiment failure after baseline evidence
         if: always() && (steps.compact.outcome == 'failure' || steps.safety.outcome == 'failure')
         shell: pwsh
