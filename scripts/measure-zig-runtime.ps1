@@ -48,6 +48,32 @@ public static class EveronRuntimeProbe {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
     private static extern IntPtr OpenMutexW(uint access, bool inherit, string name);
     [DllImport("kernel32.dll", SetLastError=true)] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError=true)] private static extern IntPtr OpenThread(uint access, bool inherit, uint id);
+    [DllImport("kernel32.dll", SetLastError=true)] private static extern uint GetProcessIdOfThread(IntPtr thread);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern IntPtr GetModuleHandleW(string name);
+    [DllImport("kernel32.dll", CharSet=CharSet.Ansi, ExactSpelling=true)]
+    private static extern IntPtr GetProcAddress(IntPtr module, string name);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate int QueryThread(IntPtr thread, int infoClass, out IntPtr address, uint length, IntPtr returnedLength);
+    public static long ThreadStartAddress(int pid, int tid) {
+        var module = GetModuleHandleW("ntdll.dll");
+        var function = module == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(module,"NtQueryInformationThread");
+        if (function == IntPtr.Zero) throw new InvalidOperationException("Thread start-address query unavailable");
+        var query = Marshal.GetDelegateForFunctionPointer<QueryThread>(function);
+        var thread = OpenThread(0x0040,false,(uint)tid);
+        if (thread == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try {
+            if (GetProcessIdOfThread(thread) != (uint)pid) throw new InvalidOperationException("Thread owner changed");
+            IntPtr address;
+            // ThreadQuerySetWin32StartAddress, diagnostic runner only.
+            int status = query(thread,9,out address,(uint)IntPtr.Size,IntPtr.Zero);
+            if (status != 0) throw new InvalidOperationException(String.Format("NTSTATUS 0x{0:X8}",status));
+            return address.ToInt64();
+        } finally {
+            if (!CloseHandle(thread)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        }
+    }
     public static bool InstanceMutexExists() {
         var handle = OpenMutexW(0x00100000,false,@"Local\Everon_SingleInstance_Mutex");
         if (handle == IntPtr.Zero) {
@@ -183,6 +209,29 @@ foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast','CompactSafe')) {
         continue
     }
     $files += [pscustomobject]@{ mode=$mode; path="$CandidateDir/Everon-$mode.exe" }
+}
+function Get-ThreadOrigins($process) {
+    try {
+        $modules = @($process.Modules | ForEach-Object {
+            [pscustomobject]@{ name=$_.ModuleName; start=$_.BaseAddress.ToInt64(); size=$_.ModuleMemorySize }
+        })
+        foreach ($thread in $process.Threads) {
+            $tid = $thread.Id
+            try {
+                $address = [EveronRuntimeProbe]::ThreadStartAddress($process.Id,$tid)
+                $module = $modules | Where-Object { $address -ge $_.start -and ($address-$_.start) -lt $_.size } | Select-Object -First 1
+                if ($null -eq $module) {
+                    [pscustomobject]@{ tid=$tid; status='UNMAPPED' }
+                } else {
+                    [pscustomobject]@{ tid=$tid; status='MAPPED'; module=$module.name; rva=('0x{0:X}' -f ($address-$module.start)) }
+                }
+            } catch {
+                [pscustomobject]@{ tid=$tid; status='UNAVAILABLE'; reason=$_.Exception.Message }
+            }
+        }
+    } catch {
+        [pscustomobject]@{ status='UNAVAILABLE'; reason=$_.Exception.Message }
+    }
 }
 function Wait-OwnedSettings($process, [IntPtr]$window) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -592,6 +641,8 @@ try {
                     threadCount=$process.Threads.Count
                     handleCount=$process.HandleCount
                 }
+                # Sample thread origins only after all timed and memory measurements.
+                $row.threadOrigins = @(Get-ThreadOrigins $process)
                 if ($enabled -eq 0 -and $entry.mode -in @('C++','ReleaseSafe')) {
                     try {
                         $uiResult = Test-SettingsLifecycle $process $window $exe $entry.mode
@@ -616,7 +667,7 @@ try {
                 }
                 if (-not $process.WaitForExit(5000) -or $process.ExitCode -ne 0) { throw 'Graceful exit failed' }
                 $rows += [pscustomobject]$row
-                $row | ConvertTo-Json -Compress | Write-Host
+                $row | ConvertTo-Json -Depth 5 -Compress | Write-Host
             } catch {
                 $failure = [pscustomobject]@{ mode=$entry.mode; enabled=[bool]$enabled; reason=$_.Exception.Message }
                 $failures += $failure
