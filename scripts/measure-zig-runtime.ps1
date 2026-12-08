@@ -174,13 +174,113 @@ public static class EveronRuntimeProbe {
     }
     public static bool Responsive(IntPtr window, int pid) {
         if (!OwnWindow(window,pid) || !IsWindowEnabled(window)) return false;
-        if (OwnedDialog(window,pid,false) != IntPtr.Zero) return false;
+        uint actual;
+        uint thread = GetWindowThreadProcessId(window,out actual);
+        if (actual != pid || thread == 0 || OwnMenu(window,pid,thread) || OwnedDialog(window,pid,false) != IntPtr.Zero) return false;
         UIntPtr result;
         return SendMessageTimeoutW(window,0,UIntPtr.Zero,IntPtr.Zero,0x22,100,out result) != IntPtr.Zero;
     }
     public static IntPtr SettingsDialog(IntPtr window, int pid) {
         var popup = OwnedDialog(window,pid,true);
         return Ping(popup,pid) ? popup : IntPtr.Zero;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo {
+        public uint Size, Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public Rect CaretRect;
+    }
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+    [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint thread, EnumWindowsProc callback, IntPtr param);
+
+    [ComImport, Guid("618736E0-3C3D-11CF-810C-00AA00389B71"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+    private interface Accessible {
+        [PreserveSig] int get_accParent([MarshalAs(UnmanagedType.IDispatch)] out object value);
+        [PreserveSig] int get_accChildCount(out int count);
+        [PreserveSig] int get_accChild([MarshalAs(UnmanagedType.Struct)] object child, [MarshalAs(UnmanagedType.IDispatch)] out object value);
+        [PreserveSig] int get_accName([MarshalAs(UnmanagedType.Struct)] object child, [MarshalAs(UnmanagedType.BStr)] out string name);
+        [PreserveSig] int get_accValue([MarshalAs(UnmanagedType.Struct)] object child, [MarshalAs(UnmanagedType.BStr)] out string value);
+        [PreserveSig] int get_accDescription([MarshalAs(UnmanagedType.Struct)] object child, [MarshalAs(UnmanagedType.BStr)] out string value);
+        [PreserveSig] int get_accRole([MarshalAs(UnmanagedType.Struct)] object child, [MarshalAs(UnmanagedType.Struct)] out object value);
+        [PreserveSig] int get_accState([MarshalAs(UnmanagedType.Struct)] object child, [MarshalAs(UnmanagedType.Struct)] out object value);
+        [PreserveSig] int get_accHelp([MarshalAs(UnmanagedType.Struct)] object child, [MarshalAs(UnmanagedType.BStr)] out string value);
+        [PreserveSig] int get_accHelpTopic([MarshalAs(UnmanagedType.BStr)] out string file, [MarshalAs(UnmanagedType.Struct)] object child, out int topic);
+        [PreserveSig] int get_accKeyboardShortcut([MarshalAs(UnmanagedType.Struct)] object child, [MarshalAs(UnmanagedType.BStr)] out string value);
+        [PreserveSig] int get_accFocus([MarshalAs(UnmanagedType.Struct)] out object value);
+        [PreserveSig] int get_accSelection([MarshalAs(UnmanagedType.Struct)] out object value);
+        [PreserveSig] int get_accDefaultAction([MarshalAs(UnmanagedType.Struct)] object child, [MarshalAs(UnmanagedType.BStr)] out string value);
+        [PreserveSig] int accSelect(int flags, [MarshalAs(UnmanagedType.Struct)] object child);
+        [PreserveSig] int accLocation(out int x, out int y, out int width, out int height, [MarshalAs(UnmanagedType.Struct)] object child);
+        [PreserveSig] int accNavigate(int direction, [MarshalAs(UnmanagedType.Struct)] object child, [MarshalAs(UnmanagedType.Struct)] out object value);
+        [PreserveSig] int accHitTest(int x, int y, [MarshalAs(UnmanagedType.Struct)] out object value);
+        [PreserveSig] int accDoDefaultAction([MarshalAs(UnmanagedType.Struct)] object child);
+    }
+    [DllImport("oleacc.dll")]
+    private static extern int AccessibleObjectFromWindow(IntPtr window, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out Accessible value);
+
+    private static bool OwnMenu(IntPtr owner, int pid, uint thread) {
+        uint actual;
+        if (GetWindowThreadProcessId(owner,out actual) != thread || actual != pid) return false;
+        var info = new GuiThreadInfo { Size=(uint)Marshal.SizeOf(typeof(GuiThreadInfo)) };
+        return GetGUIThreadInfo(thread,ref info) && info.MenuOwner == owner && (info.Flags & 0x14) != 0;
+    }
+    public static string MenuProbeDiagnostic { get; private set; }
+    public static bool InvokeMenuItem(IntPtr owner, int pid, string expectedName) {
+        MenuProbeDiagnostic = "Owned GUI thread not in menu mode";
+        uint actual;
+        var thread = GetWindowThreadProcessId(owner,out actual);
+        if (thread == 0 || actual != pid || !OwnMenu(owner,pid,thread)) return false;
+        var popups = new System.Collections.Generic.List<IntPtr>();
+        EnumThreadWindows(thread,(window,param) => {
+            if (OwnWindow(window,pid) && IsWindowVisible(window) && WindowClass(window) == "#32768") popups.Add(window);
+            return true;
+        },IntPtr.Zero);
+        var diagnostic = new System.Collections.Generic.List<string>();
+        MenuProbeDiagnostic = "Visible owned popup windows: " + popups.Count;
+        foreach (var popup in popups) {
+            Accessible root;
+            var iid = typeof(Accessible).GUID;
+            int open = AccessibleObjectFromWindow(popup,0xFFFFFFFC,ref iid,out root);
+            if (open != 0 || root == null) {
+                diagnostic.Add(String.Format("MSAA popup open: 0x{0:X8}",open));
+                continue;
+            }
+            try {
+                object role;
+                int count;
+                if (root.get_accRole(0,out role) != 0 || !(role is int) || (int)role != 0x0B ||
+                    root.get_accChildCount(out count) != 0 || count < 1 || count > 64) continue;
+                for (int i=1;i<=count;i++) {
+                    object child;
+                    int hr = root.get_accChild(i,out child);
+                    Accessible item = root;
+                    object id = i;
+                    try {
+                        if (hr == 0 && child is Accessible) { item = (Accessible)child; id = 0; }
+                        string name;
+                        object state;
+                        if (item.get_accName(id,out name) != 0 ||
+                            item.get_accRole(id,out role) != 0 || !(role is int) || (int)role != 0x0C ||
+                            item.get_accState(id,out state) != 0 || !(state is int)) continue;
+                        diagnostic.Add(String.Format("{0}: state=0x{1:X}",name,(int)state));
+                        if (!String.Equals(name,expectedName,StringComparison.Ordinal) || ((int)state & 0x18001) != 0) continue;
+                        if (!OwnMenu(owner,pid,thread) || !OwnWindow(popup,pid) || !IsWindowVisible(popup))
+                            throw new InvalidOperationException("Menu ownership changed before action");
+                        hr = item.accDoDefaultAction(id);
+                        if (hr != 0) throw new InvalidOperationException(String.Format("MSAA menu action failed: 0x{0:X8}",hr));
+                        return true;
+                    } finally {
+                        if (child != null && Marshal.IsComObject(child)) Marshal.ReleaseComObject(child);
+                    }
+                }
+            } finally { Marshal.ReleaseComObject(root); }
+        }
+        if (diagnostic.Count != 0) MenuProbeDiagnostic += "; " + String.Join("; ",diagnostic);
+        return false;
+    }
+    public static IntPtr MenuDialog(IntPtr window, int pid, int control) {
+        var dialog = OwnedDialog(window,pid,false);
+        return Ping(dialog,pid) && OwnWindow(GetDlgItem(dialog,control),pid) ? dialog : IntPtr.Zero;
     }
     public static int TrayResult(IntPtr window) {
         var id = new Identifier { Size=(uint)Marshal.SizeOf(typeof(Identifier)), Window=window, Id=1,
@@ -503,6 +603,104 @@ function Wait-EnabledState($process, [int]$expected) {
     } while ($clock.ElapsedMilliseconds -lt 5000)
     throw "Hotkey callback did not persist Enabled=$expected"
 }
+function Invoke-OwnedMenuItem($process, [IntPtr]$window, [string]$name) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($process.HasExited) { throw "Everon exited before menu action: $name" }
+        if ([EveronRuntimeProbe]::InvokeMenuItem($window,$process.Id,$name)) { return }
+        Start-Sleep -Milliseconds 50
+    } while ($clock.ElapsedMilliseconds -lt 5000)
+    throw "Accessible menu item not available: $name; $([EveronRuntimeProbe]::MenuProbeDiagnostic)"
+}
+function Open-OwnedTrayMenu($process, [IntPtr]$window) {
+    Wait-Responsive $process $window
+    if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
+        -not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x10205)) {
+        throw 'Cannot open owned native tray menu'
+    }
+}
+function Wait-OwnedMenuDialog($process, [IntPtr]$window, [int]$control) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($process.HasExited) { throw "Everon exited before menu dialog: $control" }
+        $dialog = [EveronRuntimeProbe]::MenuDialog($window,$process.Id,$control)
+        if ($dialog -ne [IntPtr]::Zero) { return $dialog }
+        Start-Sleep -Milliseconds 50
+    } while ($clock.ElapsedMilliseconds -lt 5000)
+    throw "Owned menu dialog not available: $control"
+}
+function Assert-Preset($process, [IntPtr]$window, [int]$minutes, [DateTime]$started) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($process.HasExited) { throw 'Everon exited before timer persistence' }
+        $deadline = Get-ItemPropertyValue $key -Name TimerEndUtc
+        if ((Get-ItemPropertyValue $key -Name Enabled) -eq 1 -and
+            (Get-ItemPropertyValue $key -Name TimerMode) -eq 1 -and
+            (Get-ItemPropertyValue $key -Name TimerDuration) -eq $minutes -and
+            $deadline -ge $started.AddMinutes($minutes).AddSeconds(-1).ToFileTimeUtc() -and
+            $deadline -le [DateTime]::UtcNow.AddMinutes($minutes).AddSeconds(1).ToFileTimeUtc()) {
+            Wait-Responsive $process $window
+            return
+        }
+        Start-Sleep -Milliseconds 20
+    } while ($clock.ElapsedMilliseconds -lt 5000)
+    throw "Menu did not persist a valid $minutes-minute timer"
+}
+function Test-OwnedTrayMenu($process, [IntPtr]$window, $checks) {
+    foreach ($name in @('Enable','Disable')) {
+        Open-OwnedTrayMenu $process $window
+        Invoke-OwnedMenuItem $process $window $name
+        Wait-EnabledState $process ([int]($name -eq 'Enable'))
+        Wait-Responsive $process $window
+    }
+    $checks.menuToggle = 'PASS'
+    $presets = [ordered]@{'15 minutes'=15;'30 minutes'=30;'1 hour'=60;'2 hours'=120}
+    foreach ($name in $presets.Keys) {
+        Open-OwnedTrayMenu $process $window
+        Invoke-OwnedMenuItem $process $window 'Quick timer'
+        $started = [DateTime]::UtcNow
+        Invoke-OwnedMenuItem $process $window $name
+        Assert-Preset $process $window $presets[$name] $started
+    }
+    $checks.menuPresets = 'PASS'
+    Open-OwnedTrayMenu $process $window
+    Invoke-OwnedMenuItem $process $window 'Quick timer'
+    Invoke-OwnedMenuItem $process $window 'Custom...'
+    $dialog = Wait-OwnedMenuDialog $process $window 1031
+    if (-not [EveronRuntimeProbe]::WriteText($dialog,1031,$process.Id,'47')) { throw 'Cannot enter custom duration' }
+    $started = [DateTime]::UtcNow
+    if (-not [EveronRuntimeProbe]::PostMessageW($dialog,0x111,[UIntPtr]1,[IntPtr]::Zero)) { throw 'Cannot accept custom duration' }
+    Assert-Preset $process $window 47 $started
+    $checks.menuCustom = 'PASS'
+    $deadline = Get-ItemPropertyValue $key -Name TimerEndUtc
+    Open-OwnedTrayMenu $process $window
+    Invoke-OwnedMenuItem $process $window 'Quick timer'
+    Invoke-OwnedMenuItem $process $window 'Until time...'
+    $dialog = Wait-OwnedMenuDialog $process $window 1033
+    if (-not [EveronRuntimeProbe]::PostMessageW($dialog,0x111,[UIntPtr]2,[IntPtr]::Zero)) { throw 'Cannot cancel until-time dialog' }
+    Wait-Responsive $process $window
+    if ((Get-ItemPropertyValue $key -Name TimerMode) -ne 1 -or
+        (Get-ItemPropertyValue $key -Name TimerDuration) -ne 47 -or
+        (Get-ItemPropertyValue $key -Name TimerEndUtc) -ne $deadline) { throw 'Cancelled until-time menu action changed the timer' }
+    $checks.menuUntilCancel = 'PASS'
+    foreach ($item in @(@{name='About';control=1022;command=1},@{name='Settings';control=1005;command=2})) {
+        Open-OwnedTrayMenu $process $window
+        Invoke-OwnedMenuItem $process $window $item.name
+        $dialog = Wait-OwnedMenuDialog $process $window $item.control
+        if (-not [EveronRuntimeProbe]::PostMessageW($dialog,0x111,[UIntPtr]$item.command,[IntPtr]::Zero)) { throw "Cannot close $($item.name)" }
+        Wait-Responsive $process $window
+        $checks["menu$($item.name)"] = 'PASS'
+    }
+    Open-OwnedTrayMenu $process $window
+    Invoke-OwnedMenuItem $process $window 'Disable'
+    Wait-PersistedExpiry $process
+    Wait-Responsive $process $window
+    $checks.menuClearsDeadline = 'PASS'
+    Open-OwnedTrayMenu $process $window
+    Invoke-OwnedMenuItem $process $window 'Exit'
+    if (-not $process.WaitForExit(5000) -or $process.ExitCode -ne 0) { throw 'Native Exit menu action failed' }
+    $checks.menuExit = 'PASS'
+}
 function Test-TrayHotkeyLifecycle([string]$exe) {
     $result = [ordered]@{
         status='FAIL'; sha256=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -530,6 +728,7 @@ function Test-TrayHotkeyLifecycle([string]$exe) {
             New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
         }
         New-ItemProperty $key -Name TimerEndUtc -Value 0 -PropertyType QWord -Force | Out-Null
+        New-ItemProperty $key -Name Language -Value 'en' -PropertyType String -Force | Out-Null
         New-ItemProperty $key -Name Hotkey -Value "1,$($hotkey.mod),$($hotkey.vk)" -PropertyType String -Force | Out-Null
         $started = $process.Start()
         if (-not $started) { throw 'Tray/hotkey test process start failed' }
@@ -560,11 +759,7 @@ function Test-TrayHotkeyLifecycle([string]$exe) {
             Wait-EnabledState $process $expected
         }
         $result.checks.hotkeyCallback = 'PASS'
-        if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
-            -not [EveronRuntimeProbe]::PostMessageW($window,0x10,[UIntPtr]::Zero,[IntPtr]::Zero)) {
-            throw 'Cannot close owned tray/hotkey test window'
-        }
-        if (-not $process.WaitForExit(5000) -or $process.ExitCode -ne 0) { throw 'Tray/hotkey graceful exit failed' }
+        Test-OwnedTrayMenu $process $window $result.checks
         if ([EveronRuntimeProbe]::InstanceMutexExists()) { throw 'Named mutex survived primary process exit' }
         $result.checks.mutexReleased = 'PASS'
         if ([EveronRuntimeProbe]::ProbeHotkey($hotkey.mod,$hotkey.vk) -ne 0) {
