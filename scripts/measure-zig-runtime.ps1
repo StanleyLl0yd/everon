@@ -110,6 +110,13 @@ public static class EveronRuntimeProbe {
         return found;
     }
     [DllImport("user32.dll", ExactSpelling=true)] public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    public static extern uint RegisterWindowMessageW(string name);
+    public static bool SendOwnedLifecycle(IntPtr window, int pid, uint msg, uint wp) {
+        UIntPtr result;
+        return OwnWindow(window,pid) &&
+            SendMessageTimeoutW(window,msg,(UIntPtr)wp,IntPtr.Zero,0x22,5000,out result) != IntPtr.Zero;
+    }
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll", ExactSpelling=true)] public static extern bool PostMessageW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr window, int id);
@@ -663,6 +670,29 @@ function Test-OwnedTrayMenu($process, [IntPtr]$window, $checks) {
         Assert-Preset $process $window $presets[$name] $started
     }
     $checks.menuPresets = 'PASS'
+    $deadlineBeforeCallbacks = Get-ItemPropertyValue $key -Name TimerEndUtc
+    $taskbarCreated = [EveronRuntimeProbe]::RegisterWindowMessageW('TaskbarCreated')
+    if ($taskbarCreated -eq 0) { throw 'TaskbarCreated registration failed' }
+    # Exercise owned-window handlers, not actual Explorer restart, sleep or clock changes.
+    foreach ($event in @(
+        @{name='taskbarCreatedCallback';message=$taskbarCreated;wparam=0},
+        @{name='resumeAutomaticCallback';message=0x218;wparam=0x12},
+        @{name='resumeSuspendCallback';message=0x218;wparam=7},
+        @{name='timeChangeCallback';message=0x1e;wparam=0}
+    )) {
+        if (-not [EveronRuntimeProbe]::SendOwnedLifecycle($window,$process.Id,$event.message,$event.wparam)) {
+            throw "Lifecycle callback failed: $($event.name)"
+        }
+        Wait-Responsive $process $window
+        if ([EveronRuntimeProbe]::TrayResult($window) -ne 0 -or
+            (Get-ItemPropertyValue $key -Name Enabled) -ne 1 -or
+            (Get-ItemPropertyValue $key -Name TimerMode) -ne 1 -or
+            (Get-ItemPropertyValue $key -Name TimerDuration) -ne 120 -or
+            (Get-ItemPropertyValue $key -Name TimerEndUtc) -ne $deadlineBeforeCallbacks) {
+            throw "Lifecycle callback changed tray or timer state: $($event.name)"
+        }
+        $checks[$event.name] = 'PASS'
+    }
     Open-OwnedTrayMenu $process $window
     Invoke-OwnedMenuItem $process $window 'Quick timer'
     Invoke-OwnedMenuItem $process $window 'Custom...'
