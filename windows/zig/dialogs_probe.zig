@@ -8,10 +8,14 @@ const H = a.Handle;
 const w = a.w;
 const Controls = extern struct { size: u32 = 8, flags: u32 = 0xc100 };
 const EnumProc = *const fn (H, isize) callconv(.c) i32;
-const TimerProc = *const fn (H, u32, usize, u32) callconv(.c) void;
+const ThreadProc = *const fn (?*anyopaque) callconv(.c) u32;
 extern "kernel32" fn GetModuleHandleW(?a.Wide) callconv(.c) H;
 extern "kernel32" fn GetCurrentThreadId() callconv(.c) u32;
 extern "kernel32" fn ExitProcess(u32) callconv(.c) noreturn;
+extern "kernel32" fn CreateThread(?*anyopaque, usize, ThreadProc, ?*anyopaque, u32, ?*u32) callconv(.c) H;
+extern "kernel32" fn WaitForSingleObject(H, u32) callconv(.c) u32;
+extern "kernel32" fn CloseHandle(H) callconv(.c) i32;
+extern "kernel32" fn Sleep(u32) callconv(.c) void;
 extern "comctl32" fn InitCommonControlsEx(*const Controls) callconv(.c) i32;
 extern "user32" fn EnumThreadWindows(u32, EnumProc, isize) callconv(.c) i32;
 extern "user32" fn IsWindowVisible(H) callconv(.c) i32;
@@ -19,8 +23,7 @@ extern "user32" fn GetWindow(H, u32) callconv(.c) H;
 extern "user32" fn GetClassNameW(H, [*]u16, i32) callconv(.c) i32;
 extern "user32" fn GetDlgItemTextW(H, i32, [*]u16, i32) callconv(.c) u32;
 extern "user32" fn GetWindowTextW(H, [*]u16, i32) callconv(.c) i32;
-extern "user32" fn SetTimer(H, usize, u32, TimerProc) callconv(.c) usize;
-extern "user32" fn KillTimer(H, usize) callconv(.c) i32;
+extern "user32" fn IsWindowEnabled(H) callconv(.c) i32;
 extern "user32" fn PostMessageW(H, u32, usize, isize) callconv(.c) i32;
 
 const Case = enum { duration_cancel, duration_min, duration_max, duration_low_invalid, duration_high_invalid, until_cancel, until_accept, about };
@@ -39,7 +42,7 @@ var language: l.Language = .english;
 var stage: u8 = 0;
 var deadline: u64 = 0;
 var observed_warning: bool = false;
-var active_timer: usize = 0;
+var gui_thread: u32 = 0;
 
 fn classEquals(hwnd: H, expected: []const u16) bool {
     var buf: [64]u16 = undefined;
@@ -55,7 +58,7 @@ fn findProc(hwnd: H, lp: isize) callconv(.c) i32 {
 }
 fn find(control: i32, owner: H) H {
     var search: Search = .{ .control = control, .owner = owner };
-    _ = EnumThreadWindows(GetCurrentThreadId(), findProc, a.param(&search));
+    _ = EnumThreadWindows(gui_thread, findProc, a.param(&search));
     return search.result;
 }
 fn textEquals(hwnd: H, id: i32, expected: []const u16) bool {
@@ -95,9 +98,7 @@ fn checkAbout(hwnd: H) void {
     }
     require(textEquals(hwnd, 1, l.get(language, .ButtonOK)), 88);
 }
-fn drive(_: H, _: u32, timer: usize, _: u32) callconv(.c) void {
-    if (timer != active_timer) return;
-    require(tm.tickNow() < deadline, 90);
+fn drive() void {
     const control: i32 = switch (scenario) {
         .about => 1022,
         .until_cancel, .until_accept => 1033,
@@ -149,26 +150,36 @@ fn drive(_: H, _: u32, timer: usize, _: u32) callconv(.c) void {
         stage = 2;
         command(warning, 1);
     } else if (stage == 2) {
-        if (find(1, hwnd) != null) return;
+        if (find(1, hwnd) != null or IsWindowEnabled(hwnd) == 0) return;
         setMinutes(hwnd, 47);
         stage = 3;
         command(hwnd, 1);
     }
 }
-fn start(which: Case, lang: l.Language) usize {
+fn worker(_: ?*anyopaque) callconv(.c) u32 {
+    while (stage != 3) {
+        const offset: u32 = if (scenario == .about)
+            32 + @as(u32, @intFromEnum(language)) * 4
+        else
+            @as(u32, @intFromEnum(scenario)) * 4;
+        require(tm.tickNow() < deadline, 100 + offset + @as(u32, stage));
+        drive();
+        if (stage != 3) Sleep(50);
+    }
+    return 0;
+}
+fn start(which: Case, lang: l.Language) H {
     scenario = which;
     language = lang;
     stage = 0;
     observed_warning = false;
+    gui_thread = GetCurrentThreadId();
     deadline = tm.tickNow() + 10000;
-    const timer = SetTimer(null, 0, 50, drive);
-    require(timer != 0, 96);
-    active_timer = timer;
-    return timer;
+    return CreateThread(null, 0, worker, null, 0, null) orelse ExitProcess(96);
 }
-fn stop(timer: usize) void {
-    active_timer = 0;
-    require(KillTimer(null, timer) != 0, 97);
+fn stop(thread: H) void {
+    require(WaitForSingleObject(thread, 15000) == 0, 97);
+    require(CloseHandle(thread) != 0, 99);
     require(stage == 3, 98);
 }
 pub fn main() u8 {
