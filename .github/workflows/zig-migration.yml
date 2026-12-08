@@ -103,6 +103,8 @@ jobs:
           if ($results.panic -ne 3 -or $results.bounds -ne 3 -or $results.overflow -ne 3) {
             throw 'Bounds/overflow checks did not produce the expected panic exit'
           }
+          # The last subprocess intentionally failed; the validated experiment passed.
+          exit 0
       - name: Build comparable C++ baseline
         shell: pwsh
         run: |

@@ -31,9 +31,35 @@ public static class EveronRuntimeProbe {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll", ExactSpelling=true)] public static extern bool PostMessageW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr window, int id);
-    [DllImport("user32.dll")] public static extern uint GetDlgItemInt(IntPtr window, int id, out int translated, bool signedValue);
-    [DllImport("user32.dll")] public static extern bool SetDlgItemInt(IntPtr window, int id, uint value, bool signedValue);
-    [DllImport("user32.dll")] public static extern uint IsDlgButtonChecked(IntPtr window, int id);
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern IntPtr ReadMessage(IntPtr window, uint msg, UIntPtr wp, System.Text.StringBuilder text, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern IntPtr WriteMessage(IntPtr window, uint msg, UIntPtr wp, string text, uint flags, uint timeout, out UIntPtr result);
+    public static bool Ping(IntPtr window, int pid) {
+        UIntPtr result;
+        return OwnWindow(window,pid) && SendMessageTimeoutW(window,0,UIntPtr.Zero,IntPtr.Zero,0x22,500,out result) != IntPtr.Zero;
+    }
+    public static string ReadText(IntPtr dialog, int id, int pid) {
+        var control = GetDlgItem(dialog,id);
+        if (!OwnWindow(dialog,pid) || !OwnWindow(control,pid)) throw new InvalidOperationException("Control owner mismatch: " + id);
+        var buffer = new System.Text.StringBuilder(128);
+        UIntPtr result;
+        if (ReadMessage(control,0x000D,(UIntPtr)128,buffer,0x22,1000,out result) == IntPtr.Zero)
+            throw new InvalidOperationException("WM_GETTEXT failed: " + id);
+        return buffer.ToString();
+    }
+    public static bool WriteText(IntPtr dialog, int id, int pid, string text) {
+        var control = GetDlgItem(dialog,id);
+        UIntPtr result;
+        return OwnWindow(dialog,pid) && OwnWindow(control,pid) &&
+            WriteMessage(control,0x000C,UIntPtr.Zero,text,0x22,1000,out result) != IntPtr.Zero && result.ToUInt64() != 0;
+    }
+    public static bool Checked(IntPtr dialog, int id, int pid) {
+        var control = GetDlgItem(dialog,id);
+        UIntPtr result;
+        return OwnWindow(dialog,pid) && OwnWindow(control,pid) &&
+            SendMessageTimeoutW(control,0x00F0,UIntPtr.Zero,IntPtr.Zero,0x22,1000,out result) != IntPtr.Zero && result.ToUInt64() == 1;
+    }
     [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref Identifier id, out Rect rect);
     public static bool OwnWindow(IntPtr window, int pid) {
         uint actual;
@@ -51,7 +77,7 @@ public static class EveronRuntimeProbe {
         if (popup == window || !OwnWindow(popup,pid) || !IsWindowVisible(popup)) return IntPtr.Zero;
         if (GetDlgItem(popup,1005) == IntPtr.Zero || GetDlgItem(popup,1001) == IntPtr.Zero ||
             GetDlgItem(popup,1017) == IntPtr.Zero) return IntPtr.Zero;
-        return popup;
+        return Ping(popup,pid) ? popup : IntPtr.Zero;
     }
     public static int TrayResult(IntPtr window) {
         var id = new Identifier { Size=(uint)Marshal.SizeOf(typeof(Identifier)), Window=window, Id=1,
@@ -113,29 +139,29 @@ function Test-SettingsLifecycle($process, [IntPtr]$window, [string]$exe) {
     $startedSecond = $false
     try {
         $startedSecond = $second.Start()
-        if (-not $startedSecond -or -not $second.WaitForExit(10000) -or $second.ExitCode -ne 0) {
-            throw 'Second instance did not exit successfully'
-        }
+        if (-not $startedSecond) { throw 'Second instance start failed' }
+        $dialog = Wait-OwnedSettings $process $window
+        if (-not $second.WaitForExit(10000)) { throw "Second instance did not exit after opening settings: pid=$($second.Id)" }
+        if ($second.ExitCode -ne 0) { throw "Second instance exited with code $($second.ExitCode)" }
     } finally {
         if ($startedSecond -and -not $second.HasExited) { $second.Kill(); $second.WaitForExit() }
         $second.Dispose()
     }
-    $dialog = Wait-OwnedSettings $process $window
-    $translated = 0
-    $period = [EveronRuntimeProbe]::GetDlgItemInt($dialog,1001,[ref]$translated,$false)
-    if ($translated -eq 0 -or $period -ne $original) { throw 'Persisted period not loaded in dialog' }
-    if ([EveronRuntimeProbe]::IsDlgButtonChecked($dialog,1015) -ne 1) { throw 'Indefinite mode not loaded' }
-    if (-not [EveronRuntimeProbe]::SetDlgItemInt($dialog,1001,71,$false)) { throw 'Cannot stage period' }
+    $period = [EveronRuntimeProbe]::ReadText($dialog,1001,$process.Id)
+    if ($period -ne [string]$original) { throw "Persisted period mismatch: expected=$original, actual='$period'" }
+    if (-not [EveronRuntimeProbe]::Checked($dialog,1015,$process.Id)) { throw 'Indefinite mode not loaded' }
+    if (-not [EveronRuntimeProbe]::WriteText($dialog,1001,$process.Id,'71')) { throw 'Cannot stage period' }
+    if ([EveronRuntimeProbe]::ReadText($dialog,1001,$process.Id) -ne '71') { throw 'Staged period read-back failed' }
     if (-not [EveronRuntimeProbe]::PostMessageW($dialog,0x111,[UIntPtr]2,[IntPtr]::Zero)) { throw 'Cannot cancel dialog' }
     Wait-Responsive $process $window
     if ((Get-ItemProperty $key).PeriodSec -ne $original) { throw 'Cancel modified persisted configuration' }
     if (-not [EveronRuntimeProbe]::PostMessageW($window,0x8002,[UIntPtr]::Zero,[IntPtr]::Zero)) { throw 'Cannot reopen settings' }
     $dialog = Wait-OwnedSettings $process $window
-    $translated = 0
-    if ([EveronRuntimeProbe]::GetDlgItemInt($dialog,1001,[ref]$translated,$false) -ne $original -or $translated -eq 0) {
+    if ([EveronRuntimeProbe]::ReadText($dialog,1001,$process.Id) -ne [string]$original) {
         throw 'Cancelled edit leaked into live settings'
     }
-    if (-not [EveronRuntimeProbe]::SetDlgItemInt($dialog,1001,73,$false)) { throw 'Cannot stage accepted period' }
+    if (-not [EveronRuntimeProbe]::WriteText($dialog,1001,$process.Id,'73')) { throw 'Cannot stage accepted period' }
+    if ([EveronRuntimeProbe]::ReadText($dialog,1001,$process.Id) -ne '73') { throw 'Accepted period read-back failed' }
     if (-not [EveronRuntimeProbe]::PostMessageW($dialog,0x111,[UIntPtr]1,[IntPtr]::Zero)) { throw 'Cannot accept dialog' }
     Wait-Responsive $process $window
     if ((Get-ItemProperty $key).PeriodSec -ne 73) { throw 'Accepted edit not persisted' }
@@ -308,9 +334,20 @@ try {
                     handleCount=$process.HandleCount
                 }
                 if ($enabled -eq 0 -and $entry.mode -in @('C++','ReleaseSafe')) {
-                    $uiResult = Test-SettingsLifecycle $process $window $exe
-                    $uiRows += [pscustomobject]@{ mode=$entry.mode; sha256=$row.sha256; checks=$uiResult }
-                    $uiRows[-1] | ConvertTo-Json -Depth 3 -Compress | Write-Host
+                    try {
+                        $uiResult = Test-SettingsLifecycle $process $window $exe
+                        $uiRows += [pscustomobject]@{ mode=$entry.mode; sha256=$row.sha256; status='PASS'; checks=$uiResult }
+                    } catch {
+                        $uiRows += [pscustomobject]@{ mode=$entry.mode; sha256=$row.sha256; status='FAIL'; reason=$_.Exception.Message }
+                        $failures += [pscustomobject]@{ mode=$entry.mode; phase='settings'; reason=$_.Exception.Message }
+                        $popup = [EveronRuntimeProbe]::SettingsDialog($window,$process.Id)
+                        if ($popup -ne [IntPtr]::Zero) {
+                            [void][EveronRuntimeProbe]::PostMessageW($popup,0x111,[UIntPtr]2,[IntPtr]::Zero)
+                            Wait-Responsive $process $window
+                        }
+                    } finally {
+                        $uiRows[-1] | ConvertTo-Json -Depth 3 -Compress | Write-Host
+                    }
                 }
                 if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
                     -not [EveronRuntimeProbe]::PostMessageW($window,0x10,[UIntPtr]::Zero,[IntPtr]::Zero)) {

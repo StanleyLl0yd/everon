@@ -337,9 +337,9 @@ fn proc(hwnd: H,msg: u32,wp: usize,lp: isize) callconv(.c) isize {
 }
 pub fn main() u8 {
     _ = SetCurrentProcessExplicitAppUserModelID(w("Everon"));
-    const mutex = CreateMutexW(null,1,w("Local\\Everon_SingleInstance_Mutex"));
-    const already = mutex != null and GetLastError()==183;
-    defer { if (mutex != null) _ = CloseHandle(mutex); }
+    const mutex = CreateMutexW(null,1,w("Local\\Everon_SingleInstance_Mutex")) orelse return 1;
+    const already = GetLastError()==183;
+    defer _ = CloseHandle(mutex);
     app.settings = cfg.Settings.load(cfg.path);
     if (already) {
         for (0..50) |_| {
