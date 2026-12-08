@@ -133,6 +133,29 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Stack probe disassembly failed' }
           }
           exit 0
+      - name: Probe self-hosted Windows stack checking
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $probe = 'zig-out/stack-check-probe.exe'
+          zig build-exe windows/zig/stack_check_probe.zig -target x86_64-windows.win10 -O ReleaseSafe -fno-llvm -fstack-check -lkernel32 "-femit-bin=$probe" 2>&1 | Tee-Object zig-evidence/stack-check-probe.txt
+          $code = $LASTEXITCODE
+          "self-hosted stack-check build exit code: $code" | Tee-Object -Append zig-evidence/stack-check-probe.txt
+          if ($code -eq 0) {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            $dumpbin = Get-ChildItem (Join-Path $vs 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe') |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+            if (-not $dumpbin) { throw 'dumpbin missing' }
+            & $dumpbin /headers /imports /loadconfig $probe | Tee-Object zig-evidence/stack-check-pe.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Stack-check PE inspection failed' }
+            & $dumpbin /disasm $probe > zig-evidence/stack-check-disasm.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Stack-check disassembly failed' }
+            & $probe
+            if ($LASTEXITCODE -ne 0) { throw 'Stack-check probe positive control failed' }
+          }
+          # Build rejection is experimental evidence, not a mitigation or release waiver.
+          exit 0
       - name: Inspect PE and compare baseline
         shell: pwsh
         run: ./scripts/inspect-zig-candidates.ps1

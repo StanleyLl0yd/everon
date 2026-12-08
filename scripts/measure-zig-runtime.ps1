@@ -26,7 +26,40 @@ public static class EveronRuntimeProbe {
     [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)] public static extern IntPtr FindWindowW(string cls, string name);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
-    [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr window);
+    private delegate bool EnumWindowsProc(IntPtr window, IntPtr param);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr param);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern int GetClassNameW(IntPtr window, System.Text.StringBuilder name, int capacity);
+    private static string WindowClass(IntPtr window) {
+        var name = new System.Text.StringBuilder(128);
+        GetClassNameW(window,name,name.Capacity);
+        return name.ToString();
+    }
+    public static string DescribeWindows(int pid) {
+        var result = new System.Collections.Generic.List<string>();
+        EnumWindows((window,param) => {
+            if (OwnWindow(window,pid)) result.Add(String.Format("hwnd={0:X}; class={1}; owner={2:X}; visible={3}; enabled={4}; settingsControls={5}",
+                window.ToInt64(),WindowClass(window),GetWindow(window,4).ToInt64(),IsWindowVisible(window),IsWindowEnabled(window),HasSettingsControls(window,pid)));
+            return true;
+        },IntPtr.Zero);
+        return result.Count == 0 ? "(no windows)" : String.Join(" | ",result);
+    }
+    private static bool HasSettingsControls(IntPtr window, int pid) {
+        return OwnWindow(GetDlgItem(window,1005),pid) && OwnWindow(GetDlgItem(window,1001),pid) &&
+            OwnWindow(GetDlgItem(window,1017),pid);
+    }
+    private static IntPtr OwnedDialog(IntPtr owner, int pid, bool settingsOnly) {
+        if (!OwnWindow(owner,pid)) return IntPtr.Zero;
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window,param) => {
+            if (!OwnWindow(window,pid) || !IsWindowVisible(window) || GetWindow(window,4) != owner ||
+                WindowClass(window) != "#32770" || (settingsOnly && !HasSettingsControls(window,pid))) return true;
+            found = window;
+            return false;
+        },IntPtr.Zero);
+        return found;
+    }
     [DllImport("user32.dll", ExactSpelling=true)] public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll", ExactSpelling=true)] public static extern bool PostMessageW(IntPtr window, uint msg, UIntPtr wp, IntPtr lp);
@@ -67,16 +100,12 @@ public static class EveronRuntimeProbe {
     }
     public static bool Responsive(IntPtr window, int pid) {
         if (!OwnWindow(window,pid) || !IsWindowEnabled(window)) return false;
-        var popup = GetLastActivePopup(window);
-        if (popup != IntPtr.Zero && popup != window && IsWindowVisible(popup)) return false;
+        if (OwnedDialog(window,pid,false) != IntPtr.Zero) return false;
         UIntPtr result;
         return SendMessageTimeoutW(window,0,UIntPtr.Zero,IntPtr.Zero,0x22,100,out result) != IntPtr.Zero;
     }
     public static IntPtr SettingsDialog(IntPtr window, int pid) {
-        var popup = GetLastActivePopup(window);
-        if (popup == window || !OwnWindow(popup,pid) || !IsWindowVisible(popup)) return IntPtr.Zero;
-        if (GetDlgItem(popup,1005) == IntPtr.Zero || GetDlgItem(popup,1001) == IntPtr.Zero ||
-            GetDlgItem(popup,1017) == IntPtr.Zero) return IntPtr.Zero;
+        var popup = OwnedDialog(window,pid,true);
         return Ping(popup,pid) ? popup : IntPtr.Zero;
     }
     public static int TrayResult(IntPtr window) {
@@ -116,7 +145,8 @@ function Wait-OwnedSettings($process, [IntPtr]$window) {
         if ($dialog -ne [IntPtr]::Zero) { return $dialog }
         Start-Sleep -Milliseconds 20
     } while ($clock.ElapsedMilliseconds -lt 5000)
-    throw 'Owned settings dialog not found'
+    $diagnostic = [EveronRuntimeProbe]::DescribeWindows($process.Id)
+    throw "Owned settings dialog not found: primary pid=$($process.Id); $diagnostic"
 }
 function Wait-Responsive($process, [IntPtr]$window) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -140,7 +170,15 @@ function Test-SettingsLifecycle($process, [IntPtr]$window, [string]$exe) {
     try {
         $startedSecond = $second.Start()
         if (-not $startedSecond) { throw 'Second instance start failed' }
-        $dialog = Wait-OwnedSettings $process $window
+        try {
+            $dialog = Wait-OwnedSettings $process $window
+        } catch {
+            $second.Refresh()
+            $secondaryState = if ($second.HasExited) { "exit=$($second.ExitCode)" } else {
+                [EveronRuntimeProbe]::DescribeWindows($second.Id)
+            }
+            throw "$($_.Exception.Message); secondary pid=$($second.Id); $secondaryState"
+        }
         if (-not $second.WaitForExit(10000)) { throw "Second instance did not exit after opening settings: pid=$($second.Id)" }
         if ($second.ExitCode -ne 0) { throw "Second instance exited with code $($second.ExitCode)" }
     } finally {
