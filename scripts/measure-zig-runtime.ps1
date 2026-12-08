@@ -93,6 +93,14 @@ public static class EveronRuntimeProbe {
         return OwnWindow(dialog,pid) && OwnWindow(control,pid) &&
             SendMessageTimeoutW(control,0x00F0,UIntPtr.Zero,IntPtr.Zero,0x22,1000,out result) != IntPtr.Zero && result.ToUInt64() == 1;
     }
+    [DllImport("user32.dll", SetLastError=true)] private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
+    [DllImport("user32.dll", SetLastError=true)] private static extern bool UnregisterHotKey(IntPtr window, int id);
+    public static int ProbeHotkey(uint modifiers, uint key) {
+        const int id = 0x5E01;
+        if (!RegisterHotKey(IntPtr.Zero,id,modifiers|0x4000,key)) return Marshal.GetLastWin32Error();
+        if (!UnregisterHotKey(IntPtr.Zero,id)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        return 0;
+    }
     [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref Identifier id, out Rect rect);
     public static bool OwnWindow(IntPtr window, int pid) {
         uint actual;
@@ -309,9 +317,96 @@ function Test-TimerLifecycle([string]$exe) {
     return $result
 }
 
+function Wait-EnabledState($process, [int]$expected) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($process.HasExited) { throw 'Application exited during hotkey callback test' }
+        if ((Get-ItemPropertyValue $key -Name Enabled) -eq $expected) { return }
+        Start-Sleep -Milliseconds 20
+    } while ($clock.ElapsedMilliseconds -lt 5000)
+    throw "Hotkey callback did not persist Enabled=$expected"
+}
+function Test-TrayHotkeyLifecycle([string]$exe) {
+    $result = [ordered]@{
+        status='FAIL'; sha256=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+        checks=[ordered]@{}
+    }
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo.FileName = $exe
+    $process.StartInfo.WorkingDirectory = Split-Path $exe
+    $process.StartInfo.UseShellExecute = $false
+    $started = $false
+    try {
+        if ([EveronRuntimeProbe]::FindWindowW('EveronMainWindow','Everon') -ne [IntPtr]::Zero) {
+            throw 'Unexpected existing main window before tray/hotkey test'
+        }
+        $hotkey = $null
+        foreach ($candidate in @(@{mod=6; vk=123},@{mod=1; vk=123},@{mod=3; vk=69},@{mod=6; vk=69})) {
+            $available = [EveronRuntimeProbe]::ProbeHotkey($candidate.mod,$candidate.vk)
+            if ($available -eq 0) { $hotkey = $candidate; break }
+            if ($available -ne 1409) { throw "Hotkey availability probe failed: $available" }
+        }
+        if ($null -eq $hotkey) { throw 'No supported test hotkey available in runner session' }
+        $result.hotkey = "$($hotkey.mod),$($hotkey.vk)"
+        $result.checks.preflightAvailable = 'PASS'
+        foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled')) {
+            New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
+        }
+        New-ItemProperty $key -Name TimerEndUtc -Value 0 -PropertyType QWord -Force | Out-Null
+        New-ItemProperty $key -Name Hotkey -Value "1,$($hotkey.mod),$($hotkey.vk)" -PropertyType String -Force | Out-Null
+        $started = $process.Start()
+        if (-not $started) { throw 'Tray/hotkey test process start failed' }
+        $window = Wait-OwnedMain $process
+        if ([EveronRuntimeProbe]::ProbeHotkey($hotkey.mod,$hotkey.vk) -ne 1409) {
+            throw 'Expected native global hotkey registration conflict while Everon owns it'
+        }
+        $result.checks.nativeRegistration = 'PASS'
+        if ([EveronRuntimeProbe]::TrayResult($window) -ne 0) { throw 'Native tray rectangle unavailable' }
+        $result.checks.trayRegistered = 'PASS'
+        if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
+            -not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x10202)) {
+            throw 'Cannot deliver tray callback to owned window'
+        }
+        $dialog = Wait-OwnedSettings $process $window
+        if (-not [EveronRuntimeProbe]::PostMessageW($dialog,0x111,[UIntPtr]2,[IntPtr]::Zero)) {
+            throw 'Cannot close settings opened by tray callback'
+        }
+        Wait-Responsive $process $window
+        $result.checks.trayCallback = 'PASS'
+        # Deliver the documented WM_HOTKEY callback, not a physical or synthetic keystroke.
+        $hotkeyParam = [IntPtr](($hotkey.vk -shl 16) -bor $hotkey.mod)
+        foreach ($expected in @(1,0)) {
+            if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
+                -not [EveronRuntimeProbe]::PostMessageW($window,0x312,[UIntPtr]1,$hotkeyParam)) {
+                throw 'Cannot deliver hotkey callback to owned window'
+            }
+            Wait-EnabledState $process $expected
+        }
+        $result.checks.hotkeyCallback = 'PASS'
+        if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
+            -not [EveronRuntimeProbe]::PostMessageW($window,0x10,[UIntPtr]::Zero,[IntPtr]::Zero)) {
+            throw 'Cannot close owned tray/hotkey test window'
+        }
+        if (-not $process.WaitForExit(5000) -or $process.ExitCode -ne 0) { throw 'Tray/hotkey graceful exit failed' }
+        if ([EveronRuntimeProbe]::ProbeHotkey($hotkey.mod,$hotkey.vk) -ne 0) {
+            throw 'Global hotkey unavailable after Everon exited'
+        }
+        $result.checks.hotkeyReleased = 'PASS'
+        $result.status = 'PASS'
+    } catch {
+        $result.reason = $_.Exception.Message
+    } finally {
+        if ($started -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        $process.Dispose()
+    }
+    $result | ConvertTo-Json -Depth 3 -Compress | Write-Host
+    return $result
+}
+
 $rows = @()
 $uiRows = @()
 $timerRows = @()
+$trayHotkey = $null
 $failures = @()
 try {
     if (-not $hadKey) { New-Item -Path $key | Out-Null }
@@ -410,6 +505,10 @@ try {
     if ($timerRows.Count -ne 4 -or @($timerRows | Where-Object status -ne 'PASS').Count -ne 0) {
         $failures += [pscustomobject]@{ mode='ReleaseSafe'; reason='Native timer lifecycle failed; see timerLifecycle' }
     }
+    $trayHotkey = Test-TrayHotkeyLifecycle $timerExe
+    if ($trayHotkey.status -ne 'PASS') {
+        $failures += [pscustomobject]@{ mode='ReleaseSafe'; reason='Native tray/hotkey lifecycle failed; see trayHotkeyLifecycle' }
+    }
 } catch {
     $failures += [pscustomobject]@{ mode='harness'; reason=$_.Exception.Message }
     throw
@@ -428,6 +527,7 @@ try {
         measurements=$rows
         settingsLifecycle=$uiRows
         timerLifecycle=$timerRows
+        trayHotkeyLifecycle=$trayHotkey
     } | ConvertTo-Json -Depth 5 | Tee-Object -FilePath $report
 }
 
