@@ -45,6 +45,28 @@ public static class EveronRuntimeProbe {
         },IntPtr.Zero);
         return result.Count == 0 ? "(no windows)" : String.Join(" | ",result);
     }
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    private static extern IntPtr OpenMutexW(uint access, bool inherit, string name);
+    [DllImport("kernel32.dll", SetLastError=true)] private static extern bool CloseHandle(IntPtr handle);
+    public static bool InstanceMutexExists() {
+        var handle = OpenMutexW(0x00100000,false,@"Local\Everon_SingleInstance_Mutex");
+        if (handle == IntPtr.Zero) {
+            int error = Marshal.GetLastWin32Error();
+            if (error == 2) return false;
+            throw new System.ComponentModel.Win32Exception(error);
+        }
+        if (!CloseHandle(handle)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        return true;
+    }
+    public static bool HasMainWindow(int pid) {
+        bool found = false;
+        EnumWindows((window,param) => {
+            if (!OwnWindow(window,pid) || WindowClass(window) != "EveronMainWindow") return true;
+            found = true;
+            return false;
+        },IntPtr.Zero);
+        return found;
+    }
     private static bool HasSettingsControls(IntPtr window, int pid) {
         return OwnWindow(GetDlgItem(window,1005),pid) && OwnWindow(GetDlgItem(window,1001),pid) &&
             OwnWindow(GetDlgItem(window,1017),pid);
@@ -165,11 +187,15 @@ function Wait-Responsive($process, [IntPtr]$window) {
     } while ($clock.ElapsedMilliseconds -lt 5000)
     throw 'Main window not responsive after closing settings'
 }
-function Test-SettingsLifecycle($process, [IntPtr]$window, [string]$exe) {
+function Test-SettingsLifecycle($process, [IntPtr]$window, [string]$exe, [string]$mode) {
     # All messages target verified windows of the disposable test process.
     if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id)) { throw 'Main window owner changed' }
     $original = (Get-ItemProperty $key).PeriodSec
-    # A second instance must exit successfully and open settings on the first instance.
+    $mutexExists = [EveronRuntimeProbe]::InstanceMutexExists()
+    if ($mode -ne 'C++' -and -not $mutexExists) { throw 'Zig primary does not retain its named mutex' }
+    $secondInstance = 'PASS'
+    $legacyEvidence = $null
+    # Zig must forward to the primary. The immutable C++ baseline has a scoped-guard defect.
     $second = [Diagnostics.Process]::new()
     $second.StartInfo.FileName = $exe
     $second.StartInfo.UseShellExecute = $false
@@ -185,13 +211,30 @@ function Test-SettingsLifecycle($process, [IntPtr]$window, [string]$exe) {
             $secondaryState = if ($second.HasExited) { "exit=$($second.ExitCode)" } else {
                 [EveronRuntimeProbe]::DescribeWindows($second.Id)
             }
-            throw "$($_.Exception.Message); secondary pid=$($second.Id); $secondaryState"
+            if ($mode -eq 'C++' -and -not $mutexExists -and -not $second.HasExited -and
+                [EveronRuntimeProbe]::HasMainWindow($second.Id) -and
+                [EveronRuntimeProbe]::Responsive($window,$process.Id)) {
+                $secondInstance = 'KNOWN_LEGACY_DEFECT'
+                $legacyEvidence = "Primary mutex absent; secondary created own main window: $secondaryState"
+                Write-Warning $legacyEvidence
+            } else {
+                throw "$($_.Exception.Message); secondary pid=$($second.Id); $secondaryState"
+            }
         }
-        if (-not $second.WaitForExit(10000)) { throw "Second instance did not exit after opening settings: pid=$($second.Id)" }
-        if ($second.ExitCode -ne 0) { throw "Second instance exited with code $($second.ExitCode)" }
+        if ($secondInstance -eq 'PASS') {
+            if (-not $second.WaitForExit(10000)) { throw "Second instance did not exit after opening settings: pid=$($second.Id)" }
+            if ($second.ExitCode -ne 0) { throw "Second instance exited with code $($second.ExitCode)" }
+        }
     } finally {
         if ($startedSecond -and -not $second.HasExited) { $second.Kill(); $second.WaitForExit() }
         $second.Dispose()
+    }
+    if ($secondInstance -eq 'KNOWN_LEGACY_DEFECT') {
+        if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
+            -not [EveronRuntimeProbe]::PostMessageW($window,0x8002,[UIntPtr]::Zero,[IntPtr]::Zero)) {
+            throw 'Cannot open baseline settings independently of known single-instance defect'
+        }
+        $dialog = Wait-OwnedSettings $process $window
     }
     $period = [EveronRuntimeProbe]::ReadText($dialog,1001,$process.Id)
     if ($period -ne [string]$original) { throw "Persisted period mismatch: expected=$original, actual='$period'" }
@@ -211,7 +254,10 @@ function Test-SettingsLifecycle($process, [IntPtr]$window, [string]$exe) {
     if (-not [EveronRuntimeProbe]::PostMessageW($dialog,0x111,[UIntPtr]1,[IntPtr]::Zero)) { throw 'Cannot accept dialog' }
     Wait-Responsive $process $window
     if ((Get-ItemProperty $key).PeriodSec -ne 73) { throw 'Accepted edit not persisted' }
-    return [ordered]@{ secondInstance='PASS'; cancel='PASS'; accept='PASS'; registry='PASS' }
+    return [ordered]@{
+        secondInstance=$secondInstance; retainedMutex=$mutexExists; legacyEvidence=$legacyEvidence
+        cancel='PASS'; accept='PASS'; registry='PASS'
+    }
 }
 
 function Wait-OwnedMain($process) {
@@ -388,6 +434,8 @@ function Test-TrayHotkeyLifecycle([string]$exe) {
             throw 'Cannot close owned tray/hotkey test window'
         }
         if (-not $process.WaitForExit(5000) -or $process.ExitCode -ne 0) { throw 'Tray/hotkey graceful exit failed' }
+        if ([EveronRuntimeProbe]::InstanceMutexExists()) { throw 'Named mutex survived primary process exit' }
+        $result.checks.mutexReleased = 'PASS'
         if ([EveronRuntimeProbe]::ProbeHotkey($hotkey.mod,$hotkey.vk) -ne 0) {
             throw 'Global hotkey unavailable after Everon exited'
         }
@@ -468,8 +516,9 @@ try {
                 }
                 if ($enabled -eq 0 -and $entry.mode -in @('C++','ReleaseSafe')) {
                     try {
-                        $uiResult = Test-SettingsLifecycle $process $window $exe
-                        $uiRows += [pscustomobject]@{ mode=$entry.mode; sha256=$row.sha256; status='PASS'; checks=$uiResult }
+                        $uiResult = Test-SettingsLifecycle $process $window $exe $entry.mode
+                        $uiStatus = if ($uiResult.secondInstance -eq 'KNOWN_LEGACY_DEFECT') {'KNOWN_LEGACY_DEFECT'} else {'PASS'}
+                        $uiRows += [pscustomobject]@{ mode=$entry.mode; sha256=$row.sha256; status=$uiStatus; checks=$uiResult }
                     } catch {
                         $uiRows += [pscustomobject]@{ mode=$entry.mode; sha256=$row.sha256; status='FAIL'; reason=$_.Exception.Message }
                         $failures += [pscustomobject]@{ mode=$entry.mode; phase='settings'; reason=$_.Exception.Message }

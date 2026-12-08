@@ -138,8 +138,16 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           $probe = 'zig-out/stack-check-probe.exe'
-          zig build-exe windows/zig/stack_check_probe.zig -target x86_64-windows.win10 -O ReleaseSafe -fno-llvm -fstack-check -lkernel32 "-femit-bin=$probe" 2>&1 | Tee-Object zig-evidence/stack-check-probe.txt
-          $code = $LASTEXITCODE
+          $source = (Resolve-Path windows/zig/stack_check_probe.zig).Path
+          $log = Join-Path (Resolve-Path zig-evidence).Path 'stack-check-probe.txt'
+          # The self-hosted COFF linker previously failed while flushing a relative import-library path.
+          Push-Location zig-out
+          try {
+            zig build-exe $source -target x86_64-windows.win10 -O ReleaseSafe -fno-llvm -fstack-check -lkernel32 -femit-bin=stack-check-probe.exe 2>&1 | Tee-Object $log
+            $code = $LASTEXITCODE
+          } finally {
+            Pop-Location
+          }
           "self-hosted stack-check build exit code: $code" | Tee-Object -Append zig-evidence/stack-check-probe.txt
           if ($code -eq 0) {
             $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
