@@ -39,6 +39,71 @@ public static class EveronResourceProbe {
     }
 }
 '@
+function Get-RelocationEvidence([byte[]]$bytes, [int]$pe) {
+    $opt = $pe + 24
+    $optionalSize = [BitConverter]::ToUInt16($bytes,$pe+20)
+    $sectionCount = [BitConverter]::ToUInt16($bytes,$pe+6)
+    $sectionTable = $opt + $optionalSize
+    if ($optionalSize -lt 160 -or $sectionTable + 40L * $sectionCount -gt $bytes.LongLength -or
+        [BitConverter]::ToUInt16($bytes,$opt) -ne 0x20b) {
+        throw 'Invalid PE32+ optional header or section table'
+    }
+    $stripped = [bool]([BitConverter]::ToUInt16($bytes,$pe+22) -band 1)
+    $rva = 0L
+    $size = 0L
+    $dir64 = 0
+    $valid = $false
+    if ([BitConverter]::ToUInt32($bytes,$opt+108) -ge 6) {
+        $rva = [long][BitConverter]::ToUInt32($bytes,$opt+152)
+        $size = [long][BitConverter]::ToUInt32($bytes,$opt+156)
+    }
+    if ($rva -ne 0 -and $size -ge 8) {
+        $offset = -1L
+        for ($i = 0; $i -lt $sectionCount; $i++) {
+            $section = $sectionTable + 40 * $i
+            $virtualAddress = [long][BitConverter]::ToUInt32($bytes,$section+12)
+            $rawSize = [long][BitConverter]::ToUInt32($bytes,$section+16)
+            $rawPointer = [long][BitConverter]::ToUInt32($bytes,$section+20)
+            $delta = $rva - $virtualAddress
+            if ($delta -ge 0 -and $delta + $size -le $rawSize -and
+                $rawPointer + $delta + $size -le $bytes.LongLength) {
+                $offset = $rawPointer + $delta
+                break
+            }
+        }
+        if ($offset -ge 0) {
+            $end = $offset + $size
+            $imageSize = [long][BitConverter]::ToUInt32($bytes,$opt+56)
+            $valid = $true
+            while ($offset -lt $end) {
+                if ($end - $offset -lt 8) { $valid = $false; break }
+                $page = [long][BitConverter]::ToUInt32($bytes,[int]$offset)
+                $block = [long][BitConverter]::ToUInt32($bytes,[int]($offset+4))
+                if ($block -lt 8 -or ($block % 4) -ne 0 -or $offset + $block -gt $end -or
+                    ($page % 4096) -ne 0 -or $page -ge $imageSize) { $valid = $false; break }
+                for ($entry = $offset + 8; $entry -lt $offset + $block; $entry += 2) {
+                    $value = [BitConverter]::ToUInt16($bytes,[int]$entry)
+                    $type = $value -shr 12
+                    if ($type -eq 0) { continue }
+                    if ($type -ne 10 -or $page + ($value -band 0xfff) + 8 -gt $imageSize) {
+                        $valid = $false
+                        break
+                    }
+                    $dir64++
+                }
+                if (-not $valid) { break }
+                $offset += $block
+            }
+        }
+    }
+    [pscustomobject]@{
+        stripped = $stripped
+        directoryRva = $rva
+        directoryBytes = $size
+        dir64Count = $dir64
+        valid = ($valid -and -not $stripped -and $dir64 -gt 0)
+    }
+}
 $rows = @()
 $failures = @()
 $baselineVersion = (Get-Item $Baseline).VersionInfo
@@ -58,6 +123,7 @@ foreach ($entry in $files) {
     $magic = [BitConverter]::ToUInt16($bytes,$opt)
     $subsystem = [BitConverter]::ToUInt16($bytes,$opt+68)
     $flags = [BitConverter]::ToUInt16($bytes,$opt+70)
+    $relocations = Get-RelocationEvidence $bytes $pe
     $dlls = @(Select-String -Path $report -Pattern '^\s+([A-Za-z0-9_.-]+\.dll)\s*$' |
         ForEach-Object { $_.Matches[0].Groups[1].Value.ToLowerInvariant() } | Sort-Object -Unique)
     $crt = @($dlls | Where-Object { $_ -match '^(msvcrt|msvcp.*|vcruntime.*|ucrtbase.*|api-ms-win-crt-.*|libc.*)\.dll$' })
@@ -89,6 +155,7 @@ foreach ($entry in $files) {
         windowsGui = ($subsystem -eq 2)
         highEntropyVA = [bool]($flags -band 0x20)
         dynamicBase = [bool]($flags -band 0x40)
+        relocations = $relocations
         nxCompat = [bool]($flags -band 0x100)
         guardCfHeader = [bool]($flags -band 0x4000)
         dllCharacteristics = ('0x{0:X4}' -f $flags)
@@ -105,6 +172,7 @@ foreach ($entry in $files) {
         commonControlsV6 = ($controls -and $controls.version -eq '6.0.0.0')
     }
     $rows += [pscustomobject]$row
+    if (-not $relocations.valid) { $failures += "${mode}: missing or invalid x64 base relocations" }
     if ($mode -ne 'C++') {
         if ($machine -ne 0x8664 -or -not $row.pe32plus -or -not $row.windowsGui -or
             -not $row.highEntropyVA -or -not $row.dynamicBase -or -not $row.nxCompat) {
