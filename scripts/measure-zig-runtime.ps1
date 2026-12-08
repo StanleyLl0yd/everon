@@ -2,7 +2,8 @@ param(
     [string]$CandidateDir = 'zig-out',
     [string]$Baseline = 'build-baseline/Release/Everon.exe',
     [string]$EvidenceDir = 'zig-evidence',
-    [ValidateRange(35,120)][int]$IdleSeconds = 35
+    [ValidateRange(35,120)][int]$IdleSeconds = 35,
+    [ValidateSet(1,3)][int]$ComparisonRepetitions = 1
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $EvidenceDir | Out-Null
@@ -588,12 +589,24 @@ $trayHotkey = $null
 $failures = @()
 try {
     if (-not $hadKey) { New-Item -Path $key | Out-Null }
-    foreach ($entry in $files) {
+    $schedule = @(
+        for ($sample = 1; $sample -le $ComparisonRepetitions; $sample++) {
+            $entries = if ($sample -eq 1) { $files } else { @($files | Where-Object mode -in @('C++','ReleaseSafe')) }
+            if ($sample % 2 -eq 0) { [array]::Reverse($entries) }
+            foreach ($entry in $entries) {
+                [pscustomobject]@{ entry=$entry; sample=$sample }
+            }
+        }
+    )
+    foreach ($trial in $schedule) {
+        $entry = $trial.entry
+        $sample = $trial.sample
         $dir = Join-Path $env:RUNNER_TEMP ("Everon-bench-" + $entry.mode)
         New-Item -ItemType Directory -Force $dir | Out-Null
         $exe = Join-Path $dir 'Everon.exe'
         Copy-Item $entry.path $exe -Force
-        foreach ($enabled in @(0,1)) {
+        $states = if ($sample % 2 -eq 0) { @(1,0) } else { @(0,1) }
+        foreach ($enabled in $states) {
             foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications')) {
                 New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
             }
@@ -632,7 +645,7 @@ try {
                 $process.Refresh()
                 if ($process.HasExited) { throw 'Everon exited during idle measurement' }
                 $row = [ordered]@{
-                    mode=$entry.mode; enabled=[bool]$enabled
+                    mode=$entry.mode; enabled=[bool]$enabled; sample=$sample
                     sha256=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
                     startupToResponsiveWindowMs=[math]::Round($startup,2)
                     trayRectHresult=('0x{0:X8}' -f $trayResult)
@@ -646,7 +659,7 @@ try {
                 }
                 # Sample thread origins only after all timed and memory measurements.
                 $row.threadOrigins = @(Get-ThreadOrigins $process)
-                if ($enabled -eq 0 -and $entry.mode -in @('C++','ReleaseSafe')) {
+                if ($sample -eq 1 -and $enabled -eq 0 -and $entry.mode -in @('C++','ReleaseSafe')) {
                     try {
                         $uiResult = Test-SettingsLifecycle $process $window $exe $entry.mode
                         $uiResult.languageAutoStart = Test-LanguageAutoStart $process $window $exe
@@ -672,12 +685,22 @@ try {
                 $rows += [pscustomobject]$row
                 $row | ConvertTo-Json -Depth 5 -Compress | Write-Host
             } catch {
-                $failure = [pscustomobject]@{ mode=$entry.mode; enabled=[bool]$enabled; reason=$_.Exception.Message }
+                $failure = [pscustomobject]@{ mode=$entry.mode; enabled=[bool]$enabled; sample=$sample; reason=$_.Exception.Message }
                 $failures += $failure
                 $failure | ConvertTo-Json -Compress | Write-Host
             } finally {
                 if ($started -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
                 $process.Dispose()
+            }
+        }
+    }
+    foreach ($mode in @('C++','ReleaseSafe')) {
+        foreach ($state in @($false,$true)) {
+            $observations = @($rows | Where-Object { $_.mode -eq $mode -and $_.enabled -eq $state })
+            if ($observations.Count -ne $ComparisonRepetitions -or
+                @($observations.sha256 | Sort-Object -Unique).Count -ne 1 -or
+                @($observations.sample | Sort-Object -Unique).Count -ne $ComparisonRepetitions) {
+                $failures += [pscustomobject]@{ mode=$mode; enabled=$state; reason='Incomplete or inconsistent comparison samples' }
             }
         }
     }
@@ -708,8 +731,8 @@ try {
     }
     [ordered]@{
         status=$(if ($failures.Count -gt 0) {'FAILED'} else {'COMPLETED'})
-        failures=$failures; os=$os; idleSeconds=$IdleSeconds
-        note='Single observation per mode/state; responsive hidden main window, not tray-ready startup. Tray rectangle HRESULT separately recorded. Not cold startup, energy, wakeup or Windows 10/11 desktop evidence.'
+        failures=$failures; os=$os; idleSeconds=$IdleSeconds; comparisonRepetitions=$ComparisonRepetitions
+        note='C++ and ReleaseSafe repeated as requested; other modes measured once. Responsive hidden main window, not tray-ready startup. Tray rectangle HRESULT separately recorded. Mixed cache state; not cold startup, energy, wakeup or Windows 10/11 desktop evidence.'
         measurements=$rows
         settingsLifecycle=$uiRows
         timerLifecycle=$timerRows
