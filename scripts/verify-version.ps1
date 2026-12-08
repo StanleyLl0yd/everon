@@ -11,11 +11,25 @@ $major = Read-VersionDefine "VER_MAJOR"
 $minor = Read-VersionDefine "VER_MINOR"
 $patch = Read-VersionDefine "VER_PATCH"
 $sourceVersion = "$major.$minor.$patch"
-$releaseVersion = if ($patch -eq 0) { "$major.$minor" } else { $sourceVersion }
+$zig = Get-Content windows/zig/localization.zig -Raw
+$match = [regex]::Match($zig, '(?m)^pub const version = "([0-9.]+)";\s* in @("README.md", "README.ru.md")) {
+    $content = Get-Content $readme -Raw
+    if ($content -notmatch [regex]::Escape($sourceVersion)) {
+        throw "$readme does not contain source version $sourceVersion"
+    }
+}
 
-$cmake = Get-Content "CMakeLists.txt" -Raw
-if ($cmake -match 'project\(Everon VERSION [0-9]') {
-    throw "CMakeLists.txt must derive the project version from src/Version.h"
+foreach ($changelog in @("CHANGELOG.md", "CHANGELOG.ru.md")) {
+    $content = Get-Content $changelog -Raw
+    if ($content -notmatch "(?m)^##\s+$([regex]::Escape($sourceVersion))\b") {
+        throw "$changelog does not contain version $sourceVersion"
+    }
+}
+
+Write-Host "Version consistency verified: $sourceVersion"
+)
+if (-not $match.Success -or $match.Groups[1].Value -cne $sourceVersion) {
+    throw 'Zig About version must match src/Version.h'
 }
 
 foreach ($readme in @("README.md", "README.ru.md")) {

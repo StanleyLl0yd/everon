@@ -108,7 +108,7 @@ BEGIN
       VALUE "ProductName",      "Everon\0"
       VALUE "ProductVersion",   VER_PRODUCTVERSION_STR "\0"
       VALUE "LegalCopyright",   "Copyright (c) 2025-2026 Stanley Lloyd\0"
-      VALUE "Comments",         "Tray utility that keeps the PC awake; optional F15/F16/F17 key press; timer support. PolyForm Noncommercial 1.0.0.\0"
+      VALUE "Comments",         "Tray utility that keeps the PC awake; optional F15/F16/F17 key press; timer support. PolyForm Noncommercial 1.0.0.\r\nRequired Notice: Copyright (c) 2025 Stanley Lloyd\r\nhttps://polyformproject.org/licenses/noncommercial/1.0.0\0"
     END
 
     BLOCK "041904B0"
@@ -121,7 +121,7 @@ BEGIN
       VALUE "ProductName",      "Everon\0"
       VALUE "ProductVersion",   VER_PRODUCTVERSION_STR "\0"
       VALUE "LegalCopyright",   "Copyright (c) 2025-2026 Stanley Lloyd\0"
-      VALUE "Comments",         "Утилита в трее, поддерживающая компьютер активным; опционально F15/F16/F17; таймер. PolyForm Noncommercial 1.0.0.\0"
+      VALUE "Comments",         "Утилита в трее, поддерживающая компьютер активным; опционально F15/F16/F17; таймер. PolyForm Noncommercial 1.0.0.\r\nRequired Notice: Copyright (c) 2025 Stanley Lloyd\r\nhttps://polyformproject.org/licenses/noncommercial/1.0.0\0"
     END
 
     BLOCK "040C04B0"
@@ -134,7 +134,7 @@ BEGIN
       VALUE "ProductName",      "Everon\0"
       VALUE "ProductVersion",   VER_PRODUCTVERSION_STR "\0"
       VALUE "LegalCopyright",   "Copyright (c) 2025-2026 Stanley Lloyd\0"
-      VALUE "Comments",         "Utilitaire de barre d'état qui maintient le PC éveillé; F15/F16/F17 optionnel; minuteur. PolyForm Noncommercial 1.0.0.\0"
+      VALUE "Comments",         "Utilitaire de barre d'état qui maintient le PC éveillé; F15/F16/F17 optionnel; minuteur. PolyForm Noncommercial 1.0.0.\r\nRequired Notice: Copyright (c) 2025 Stanley Lloyd\r\nhttps://polyformproject.org/licenses/noncommercial/1.0.0\0"
     END
 
     BLOCK "040704B0"
@@ -147,7 +147,7 @@ BEGIN
       VALUE "ProductName",      "Everon\0"
       VALUE "ProductVersion",   VER_PRODUCTVERSION_STR "\0"
       VALUE "LegalCopyright",   "Copyright (c) 2025-2026 Stanley Lloyd\0"
-      VALUE "Comments",         "Tray-Tool, das den PC wach hält; optional F15/F16/F17; Timer. PolyForm Noncommercial 1.0.0.\0"
+      VALUE "Comments",         "Tray-Tool, das den PC wach hält; optional F15/F16/F17; Timer. PolyForm Noncommercial 1.0.0.\r\nRequired Notice: Copyright (c) 2025 Stanley Lloyd\r\nhttps://polyformproject.org/licenses/noncommercial/1.0.0\0"
     END
 
     BLOCK "041004B0"
@@ -160,7 +160,7 @@ BEGIN
       VALUE "ProductName",      "Everon\0"
       VALUE "ProductVersion",   VER_PRODUCTVERSION_STR "\0"
       VALUE "LegalCopyright",   "Copyright (c) 2025-2026 Stanley Lloyd\0"
-      VALUE "Comments",         "Utilità tray che mantiene attivo il PC; F15/F16/F17 opzionale; timer. PolyForm Noncommercial 1.0.0.\0"
+      VALUE "Comments",         "Utilità tray che mantiene attivo il PC; F15/F16/F17 opzionale; timer. PolyForm Noncommercial 1.0.0.\r\nRequired Notice: Copyright (c) 2025 Stanley Lloyd\r\nhttps://polyformproject.org/licenses/noncommercial/1.0.0\0"
     END
 
     BLOCK "0C0A04B0"
@@ -173,7 +173,7 @@ BEGIN
       VALUE "ProductName",      "Everon\0"
       VALUE "ProductVersion",   VER_PRODUCTVERSION_STR "\0"
       VALUE "LegalCopyright",   "Copyright (c) 2025-2026 Stanley Lloyd\0"
-      VALUE "Comments",         "Utilidad de bandeja que mantiene activo el PC; F15/F16/F17 opcional; temporizador. PolyForm Noncommercial 1.0.0.\0"
+      VALUE "Comments",         "Utilidad de bandeja que mantiene activo el PC; F15/F16/F17 opcional; temporizador. PolyForm Noncommercial 1.0.0.\r\nRequired Notice: Copyright (c) 2025 Stanley Lloyd\r\nhttps://polyformproject.org/licenses/noncommercial/1.0.0\0"
     END
   END
 

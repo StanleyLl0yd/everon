@@ -1,7 +1,6 @@
 param(
-    [string]$CandidateDir = 'zig-out',
-    [string]$Baseline = 'build-baseline/Release/Everon.exe',
-    [string]$EvidenceDir = 'zig-evidence'
+    [string]$Executable = 'build/Release/Everon.exe',
+    [string]$EvidenceDir = 'build/evidence'
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -14,14 +13,6 @@ $dumpbin = Get-ChildItem (Join-Path $vs 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin
 $mt = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin/*/x64/mt.exe') |
     Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
 if (-not $dumpbin -or -not $mt) { throw 'PE inspection tools not found' }
-$files = @([pscustomobject]@{ Mode = 'C++'; Path = $Baseline })
-foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast','CompactSafe')) {
-    if ($mode -eq 'CompactSafe' -and -not (Test-Path "$CandidateDir/Everon-CompactSafe.exe")) {
-        Write-Warning 'CompactSafe unavailable; continuing baseline comparisons'
-        continue
-    }
-    $files += [pscustomobject]@{ Mode = $mode; Path = "$CandidateDir/Everon-$mode.exe" }
-}
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -104,19 +95,93 @@ function Get-RelocationEvidence([byte[]]$bytes, [int]$pe) {
         valid = ($valid -and -not $stripped -and $dir64 -gt 0)
     }
 }
-$rows = @()
 $failures = @()
-$baselineVersion = (Get-Item $Baseline).VersionInfo
-foreach ($entry in $files) {
-    $file = (Resolve-Path $entry.Path).Path
-    $mode = $entry.Mode
-    $report = Join-Path $EvidenceDir "$mode-pe.txt"
+$expected = [regex]::Matches((Get-Content src/Version.h -Raw), '(?m)^#define VER_(?:MAJOR|MINOR|PATCH|BUILD) (\d+)\s*
+$report = Join-Path $EvidenceDir "Everon-pe.txt"
+& $dumpbin /headers /imports /loadconfig $file 2>&1 | Tee-Object -FilePath $report
+if ($LASTEXITCODE -ne 0) { throw "dumpbin failed: Everon" }
+$bytes = [IO.File]::ReadAllBytes($file)
+$pe = [BitConverter]::ToInt32($bytes, 0x3c)
+if ($pe -lt 64 -or $pe -gt ($bytes.Length - 96) -or [BitConverter]::ToUInt32($bytes,$pe) -ne 0x4550) {
+    throw "Invalid PE: Everon"
+}
+$opt = $pe + 24
+$machine = [BitConverter]::ToUInt16($bytes,$pe+4)
+$magic = [BitConverter]::ToUInt16($bytes,$opt)
+$subsystem = [BitConverter]::ToUInt16($bytes,$opt+68)
+$flags = [BitConverter]::ToUInt16($bytes,$opt+70)
+$relocations = Get-RelocationEvidence $bytes $pe
+$dlls = @(Select-String -Path $report -Pattern '^\s+([A-Za-z0-9_.-]+\.dll)\s*$' |
+    ForEach-Object { $_.Matches[0].Groups[1].Value.ToLowerInvariant() } | Sort-Object -Unique)
+$crt = @($dlls | Where-Object { $_ -match '^(msvcrt|msvcp.*|vcruntime.*|ucrtbase.*|api-ms-win-crt-.*|libc.*)\.dll$' })
+$allowed = @('advapi32.dll','comctl32.dll','gdi32.dll','kernel32.dll','ntdll.dll','shell32.dll','user32.dll')
+$unexpected = @($dlls | Where-Object { $_ -notin $allowed })
+$manifestPath = Join-Path $EvidenceDir "Everon.manifest.xml"
+& $mt -nologo "-inputresource:$file;#1" "-out:$manifestPath"
+if ($LASTEXITCODE -ne 0) { throw "Manifest extraction failed: Everon" }
+[xml]$manifest = Get-Content -Raw $manifestPath
+$execution = $manifest.SelectSingleNode("//*[local-name()='requestedExecutionLevel']")
+$dpi = $manifest.SelectSingleNode("//*[local-name()='dpiAwareness']")
+$controls = $manifest.SelectSingleNode("//*[local-name()='assemblyIdentity' and @name='Microsoft.Windows.Common-Controls']")
+$version = (Get-Item $file).VersionInfo
+$module = [EveronResourceProbe]::LoadLibraryExW($file,[IntPtr]::Zero,0x22)
+if ($module -eq [IntPtr]::Zero) { throw "Could not map resources: Everon" }
+try {
+    $resources = [ordered]@{}
+    foreach ($id in 102..105) { $resources["dialog$id"] = [EveronResourceProbe]::Size($module,5,$id) }
+    $resources['icon101'] = [EveronResourceProbe]::Size($module,14,101)
+    if (0 -in @($resources.Values)) { $failures += "Missing required icon/dialog resource: Everon" }
+} finally { [void][EveronResourceProbe]::FreeLibrary($module) }
+$row = [ordered]@{
+    resourceSizes = $resources
+    bytes = $bytes.Length
+    sha256 = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+    machine = ('0x{0:X4}' -f $machine)
+    pe32plus = ($magic -eq 0x20b)
+    windowsGui = ($subsystem -eq 2)
+    highEntropyVA = [bool]($flags -band 0x20)
+    dynamicBase = [bool]($flags -band 0x40)
+    relocations = $relocations
+    nxCompat = [bool]($flags -band 0x100)
+    guardCfHeader = [bool]($flags -band 0x4000)
+    dllCharacteristics = ('0x{0:X4}' -f $flags)
+    imports = $dlls
+    crtImports = $crt
+    unexpectedImports = $unexpected
+    cetCompatible = [bool](Select-String -Path $report -Pattern '^\s+CET compatible\s*$' -Quiet)
+    securityCookieNonzero = [bool](Select-String -Path $report -Pattern '^\s+(?!0+\s)[0-9A-Fa-f]+\s+Security Cookie\s*$' -Quiet)
+    guardCfFunctionTableNonzero = [bool](Select-String -Path $report -Pattern '^\s+(?!0+\s)[0-9A-Fa-f]+\s+Guard CF function table\s*$' -Quiet)
+    version = $version.FileVersion
+    productVersion = $version.ProductVersion
+    asInvoker = ($execution -and $execution.level -eq 'asInvoker' -and $execution.uiAccess -eq 'false')
+    perMonitorV2 = ($dpi -and $dpi.InnerText -eq 'PerMonitorV2')
+    commonControlsV6 = ($controls -and $controls.version -eq '6.0.0.0')
+}
+if (-not $relocations.valid) { $failures += "Everon: missing or invalid x64 base relocations" }
+    if ($machine -ne 0x8664 -or -not $row.pe32plus -or -not $row.windowsGui -or
+        -not $row.highEntropyVA -or -not $row.dynamicBase -or -not $row.nxCompat) {
+        $failures += "Everon: required PE architecture/subsystem/mitigation flags missing"
+    }
+    if ($dlls.Count -eq 0 -or $crt.Count -ne 0 -or $unexpected.Count -ne 0) { $failures += "Everon: imports missing or unexpected dependency present" }
+    if (-not $row.asInvoker -or -not $row.perMonitorV2 -or -not $row.commonControlsV6 -or
+        -not $version.FileVersion -or $version.FileVersion -ne $expectedVersion -or
+        $version.ProductVersion -ne $expectedVersion) {
+        $failures += "Everon: manifest or version verification failed"
+    }
+$row | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $EvidenceDir 'pe-summary.json')
+Write-Host 'PE verification records available mitigations; release security is assessed for native Zig.'
+if ($failures.Count -ne 0) { throw ($failures -join '; ') }
+) | ForEach-Object { $_.Groups[1].Value }
+if (@($expected).Count -ne 4) { throw 'Version resource metadata missing' }
+$expectedVersion = $expected -join '.'
+$file = (Resolve-Path $Executable).Path
+    $report = Join-Path $EvidenceDir "Everon-pe.txt"
     & $dumpbin /headers /imports /loadconfig $file 2>&1 | Tee-Object -FilePath $report
-    if ($LASTEXITCODE -ne 0) { throw "dumpbin failed: $mode" }
+    if ($LASTEXITCODE -ne 0) { throw "dumpbin failed: Everon" }
     $bytes = [IO.File]::ReadAllBytes($file)
     $pe = [BitConverter]::ToInt32($bytes, 0x3c)
     if ($pe -lt 64 -or $pe -gt ($bytes.Length - 96) -or [BitConverter]::ToUInt32($bytes,$pe) -ne 0x4550) {
-        throw "Invalid PE: $mode"
+        throw "Invalid PE: Everon"
     }
     $opt = $pe + 24
     $machine = [BitConverter]::ToUInt16($bytes,$pe+4)
@@ -129,24 +194,24 @@ foreach ($entry in $files) {
     $crt = @($dlls | Where-Object { $_ -match '^(msvcrt|msvcp.*|vcruntime.*|ucrtbase.*|api-ms-win-crt-.*|libc.*)\.dll$' })
     $allowed = @('advapi32.dll','comctl32.dll','gdi32.dll','kernel32.dll','ntdll.dll','shell32.dll','user32.dll')
     $unexpected = @($dlls | Where-Object { $_ -notin $allowed })
-    $manifestPath = Join-Path $EvidenceDir "$mode.manifest.xml"
+    $manifestPath = Join-Path $EvidenceDir "Everon.manifest.xml"
     & $mt -nologo "-inputresource:$file;#1" "-out:$manifestPath"
-    if ($LASTEXITCODE -ne 0) { throw "Manifest extraction failed: $mode" }
+    if ($LASTEXITCODE -ne 0) { throw "Manifest extraction failed: Everon" }
     [xml]$manifest = Get-Content -Raw $manifestPath
     $execution = $manifest.SelectSingleNode("//*[local-name()='requestedExecutionLevel']")
     $dpi = $manifest.SelectSingleNode("//*[local-name()='dpiAwareness']")
     $controls = $manifest.SelectSingleNode("//*[local-name()='assemblyIdentity' and @name='Microsoft.Windows.Common-Controls']")
     $version = (Get-Item $file).VersionInfo
     $module = [EveronResourceProbe]::LoadLibraryExW($file,[IntPtr]::Zero,0x22)
-    if ($module -eq [IntPtr]::Zero) { throw "Could not map resources: $mode" }
+    if ($module -eq [IntPtr]::Zero) { throw "Could not map resources: Everon" }
     try {
         $resources = [ordered]@{}
         foreach ($id in 102..105) { $resources["dialog$id"] = [EveronResourceProbe]::Size($module,5,$id) }
         $resources['icon101'] = [EveronResourceProbe]::Size($module,14,101)
-        if (0 -in @($resources.Values)) { $failures += "Missing required icon/dialog resource: $mode" }
+        if (0 -in @($resources.Values)) { $failures += "Missing required icon/dialog resource: Everon" }
     } finally { [void][EveronResourceProbe]::FreeLibrary($module) }
     $row = [ordered]@{
-        mode = $mode
+        mode = Everon
         resourceSizes = $resources
         bytes = $bytes.Length
         sha256 = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -172,17 +237,17 @@ foreach ($entry in $files) {
         commonControlsV6 = ($controls -and $controls.version -eq '6.0.0.0')
     }
     $rows += [pscustomobject]$row
-    if (-not $relocations.valid) { $failures += "${mode}: missing or invalid x64 base relocations" }
-    if ($mode -ne 'C++') {
+    if (-not $relocations.valid) { $failures += "Everon: missing or invalid x64 base relocations" }
+    if (Everon -ne 'C++') {
         if ($machine -ne 0x8664 -or -not $row.pe32plus -or -not $row.windowsGui -or
             -not $row.highEntropyVA -or -not $row.dynamicBase -or -not $row.nxCompat) {
-            $failures += "${mode}: required PE architecture/subsystem/mitigation flags missing"
+            $failures += "Everon: required PE architecture/subsystem/mitigation flags missing"
         }
-        if ($dlls.Count -eq 0 -or $crt.Count -ne 0 -or $unexpected.Count -ne 0) { $failures += "${mode}: imports missing or unexpected dependency present" }
+        if ($dlls.Count -eq 0 -or $crt.Count -ne 0 -or $unexpected.Count -ne 0) { $failures += "Everon: imports missing or unexpected dependency present" }
         if (-not $row.asInvoker -or -not $row.perMonitorV2 -or -not $row.commonControlsV6 -or
             -not $version.FileVersion -or $version.FileVersion -ne $baselineVersion.FileVersion -or
             $version.ProductVersion -ne $baselineVersion.ProductVersion) {
-            $failures += "${mode}: manifest or version parity failed"
+            $failures += "Everon: manifest or version parity failed"
         }
     }
 }

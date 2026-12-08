@@ -8,7 +8,7 @@
 
 Everon — лёгкая нативная утилита для Windows, работающая из системного трея и предотвращающая автоматический переход системы в сон, пока приложение включено. Отдельного главного окна у программы нет.
 
-**Версия исходного кода:** 2.8.2 · **Платформа:** Windows x64 · **Язык:** C++20
+**Версия исходного кода:** 3.0.0 · **Платформа:** Windows 10/11 x64 · **Язык:** Zig
 
 [GitHub Releases](https://github.com/StanleyLl0yd/everon/releases)
 
@@ -56,41 +56,15 @@ Everon предназначен для предотвращения автома
    - один клик — открытие **Настроек**.
 4. При необходимости настройте поведение дисплея и батареи, отправку клавиш, таймер, горячую клавишу, уведомления, язык и автозапуск.
 
-## Миграция на Zig для Windows 10/11 (версия в разработке)
+## Сборка из исходного кода
 
-Следующая нативная реализация Windows x64 разрабатывается на Zig исключительно для Windows 10 и Windows 11. Стабильные выпуски пока используют C++. Последняя версия исходного кода на C++ сохранена в ветке [legacy/cpp](https://github.com/StanleyLl0yd/everon/tree/legacy/cpp) для желающих продолжить её поддержку.
-
-Кандидат на Zig использует Win32 API напрямую и существующие нативные ресурсы. Это не готовый выпуск: проверки механизмов защиты, совместимости с реальным рабочим столом и полного соответствия поведения обязательны. Подробнее: [миграция #36](https://github.com/StanleyLl0yd/everon/issues/36).
-
-Для сборки и тестирования кандидата на Windows x64 используйте фиксированную версию Zig 0.17.1 из [процесса CI миграции](.github/workflows/zig-migration.yml):
+Требуется Zig 0.17.1 для Windows x64 и PowerShell 7. Выполните в корне репозитория:
 
 ```powershell
-New-Item -ItemType Directory -Force zig-out | Out-Null
-zig test windows/zig/tests.zig -target x86_64-windows.win10 -O ReleaseSafe -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32
-zig build-exe windows/zig/main.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 "-femit-bin=zig-out/Everon.exe"
+./scripts/build.ps1
 ```
 
-Полученный исполняемый файл предназначен для разработки, а не для стабильного выпуска.
-
-## Сборка стабильной версии на C++ из исходного кода
-
-Требуются Visual Studio или Visual Studio Build Tools с компонентом **Desktop development with C++**, а также CMake 3.21 или новее.
-
-```powershell
-cmake -S . -B build -A x64 -DBUILD_TESTING=ON
-cmake --build build --config Release --parallel
-ctest --test-dir build -C Release --output-on-failure
-```
-
-Готовый файл обычно создаётся здесь:
-
-```text
-build\Release\Everon.exe
-```
-
-Проверки CI включают x64 Release-сборку Windows, тесты таймера, разбора и сериализации горячих клавиш, Settings, PowerManager, политики питания и расчёт SHA-256 для артефакта сборки.
-
-Основной стек: C++20, нативный Win32 API, CMake и CTest.
+Готовый файл: `build/Release/Everon.exe`. CI проверяет нативную сборку ReleaseSafe, тесты, ресурсы PE и основные сценарии интерфейса. C++ v2.8.2 сохранена в [legacy/cpp](https://github.com/StanleyLl0yd/everon/tree/legacy/cpp). Перенос старых настроек не гарантируется.
 
 ## Проверка SHA-256 релиза
 
@@ -108,6 +82,8 @@ Get-Content .\Everon.exe.sha256
 ## Лицензия
 
 Проект распространяется по лицензии **PolyForm Noncommercial License 1.0.0**. Полные условия приведены в [LICENSE](LICENSE).
+
+Уведомления Zig и проекта входят в `LICENSES.txt` релиза; файл не требуется для запуска приложения.
 
 Copyright © 2026 Stanley Lloyd.
 

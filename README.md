@@ -8,7 +8,7 @@
 
 A lightweight native Windows tray utility that prevents automatic system sleep while it is enabled. Everon runs without a main window and is controlled from the system tray.
 
-**Source version:** 2.8.2 · **Platform:** Windows x64 · **Language:** C++20
+**Source version:** 3.0.0 · **Platform:** Windows 10/11 x64 · **Language:** Zig
 
 [GitHub Releases](https://github.com/StanleyLl0yd/everon/releases)
 
@@ -56,41 +56,15 @@ The application is portable, requires no installer, and does not require adminis
    - single-click to open **Settings**.
 4. Configure display behavior, battery policy, optional key presses, timer mode, hotkey, notifications, language, and autostart as needed.
 
-## Windows 10/11 Zig migration (development preview)
+## Build from source
 
-The next native Windows x64 implementation is being developed in Zig for Windows 10 and Windows 11 only. Stable downloads still use the C++ implementation. The final C++ source remains available on [legacy/cpp](https://github.com/StanleyLl0yd/everon/tree/legacy/cpp) for anyone who wants to maintain it.
-
-The Zig candidate uses direct Win32 APIs and the existing native resources. It is not a production release: security mitigations, desktop compatibility and full behavior verification remain release requirements. See [migration #36](https://github.com/StanleyLl0yd/everon/issues/36).
-
-To build and test the development candidate on Windows x64, use the pinned Zig 0.17.1 toolchain from the [migration workflow](.github/workflows/zig-migration.yml):
+Install Zig 0.17.1 for Windows x64 and PowerShell 7. From the repository root:
 
 ```powershell
-New-Item -ItemType Directory -Force zig-out | Out-Null
-zig test windows/zig/tests.zig -target x86_64-windows.win10 -O ReleaseSafe -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32
-zig build-exe windows/zig/main.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 "-femit-bin=zig-out/Everon.exe"
+./scripts/build.ps1
 ```
 
-The generated executable is a development candidate, not an approved release.
-
-## Build stable C++ from source
-
-Requirements: Visual Studio or Visual Studio Build Tools with **Desktop development with C++**, and CMake 3.21 or newer.
-
-```powershell
-cmake -S . -B build -A x64 -DBUILD_TESTING=ON
-cmake --build build --config Release --parallel
-ctest --test-dir build -C Release --output-on-failure
-```
-
-The executable is normally created at:
-
-```text
-build\Release\Everon.exe
-```
-
-CI covers the Windows x64 Release build, timer behavior, hotkey parsing/serialization, Settings state, PowerManager behavior, battery-policy decisions, and SHA-256 generation for the build artifact.
-
-Main stack: C++20, native Win32 API, CMake, and CTest.
+The executable is `build/Release/Everon.exe`. CI verifies the native ReleaseSafe build, tests, PE resources and core UI scenarios. C++ v2.8.2 remains available on [legacy/cpp](https://github.com/StanleyLl0yd/everon/tree/legacy/cpp). Migration of old settings is not guaranteed.
 
 ## Verify a release checksum
 
@@ -108,6 +82,8 @@ The two SHA-256 values must match.
 ## License
 
 Licensed under the **PolyForm Noncommercial License 1.0.0**. See [LICENSE](LICENSE) for the full terms.
+
+Project and Zig notices are included in the release's `LICENSES.txt`; it is not required to run the application.
 
 Copyright © 2026 Stanley Lloyd.
 

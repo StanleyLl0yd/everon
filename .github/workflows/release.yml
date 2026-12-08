@@ -37,6 +37,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Resolve release
         id: resolve
@@ -54,11 +55,7 @@ jobs:
           $minor = Read-Define "VER_MINOR"
           $patch = Read-Define "VER_PATCH"
 
-          if ($patch -eq "0") {
-            $version = "$major.$minor"
-          } else {
-            $version = "$major.$minor.$patch"
-          }
+          $version = "$major.$minor.$patch"
 
           $tag = "v$version"
           $target = (git rev-parse HEAD).Trim()
@@ -88,18 +85,21 @@ jobs:
             throw "Unexpected GitHub API status while checking release: $($response.StatusCode)"
           }
 
-      - name: Verify version metadata
+      - name: Install pinned Zig
         shell: pwsh
-        run: ./scripts/verify-version.ps1
+        run: ./scripts/install-zig.ps1
 
-      - name: Configure
-        run: cmake -S . -B build -A x64 -T v143 -DBUILD_TESTING=ON -DEVERON_WARNINGS_AS_ERRORS=ON
+      - name: Build and test native Zig
+        shell: pwsh
+        run: ./scripts/build.ps1
 
-      - name: Build
-        run: cmake --build build --config Release --parallel
+      - name: Verify PE
+        shell: pwsh
+        run: ./scripts/verify-pe.ps1
 
-      - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Test native UI and lifecycle
+        shell: pwsh
+        run: ./scripts/test-native-ui.ps1
 
       - name: Sign executable
         if: env.WINDOWS_SIGNING_CERTIFICATE_BASE64 != ''
@@ -168,6 +168,7 @@ jobs:
           path: |
             build/Release/Everon.exe
             build/Release/Everon.exe.sha256
+            build/Release/LICENSES.txt
             release-notes.md
           if-no-files-found: error
 
@@ -189,6 +190,15 @@ jobs:
         with:
           name: release-payload
           path: release
+
+      - name: Verify release payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release/build/Release
+          sha256sum --check Everon.exe.sha256
+          [[ "$(sha256sum Everon.exe | cut -d' ' -f1)" == "$EXE_SHA256" ]]
+          test -s LICENSES.txt
 
       - name: Ensure release tag
         shell: bash
@@ -219,6 +229,7 @@ jobs:
           gh release create "$TAG" \
             "release/build/Release/Everon.exe" \
             "release/build/Release/Everon.exe.sha256" \
+            "release/build/Release/LICENSES.txt" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "Everon $TAG" \
@@ -240,4 +251,5 @@ jobs:
           checksum_count=$(jq '[.assets[] | select(.name == "Everon.exe.sha256")] | length' <<<"$release_json")
           [[ -n "$exe_digest" ]]
           [[ "$checksum_count" == "1" ]]
+          [[ "$(jq '[.assets[] | select(.name == "LICENSES.txt")] | length' <<<"$release_json")" == "1" ]]
           [[ "$exe_digest" == "sha256:$EXE_SHA256" ]]

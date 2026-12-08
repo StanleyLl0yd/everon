@@ -1,14 +1,11 @@
 param(
-    [string]$CandidateDir = 'zig-out',
-    [string]$Baseline = 'build-baseline/Release/Everon.exe',
-    [string]$EvidenceDir = 'zig-evidence',
-    [ValidateRange(35,120)][int]$IdleSeconds = 35,
-    [ValidateSet(1,3)][int]$ComparisonRepetitions = 1
+    [string]$Executable = 'build/Release/Everon.exe',
+    [string]$EvidenceDir = 'build/evidence'
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $EvidenceDir | Out-Null
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
-    throw 'Runtime measurements are restricted to disposable GitHub-hosted Windows runners.'
+    throw 'Native UI tests are restricted to disposable GitHub-hosted Windows runners.'
 }
 Add-Type -TypeDefinition @'
 using System;
@@ -49,32 +46,6 @@ public static class EveronRuntimeProbe {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
     private static extern IntPtr OpenMutexW(uint access, bool inherit, string name);
     [DllImport("kernel32.dll", SetLastError=true)] private static extern bool CloseHandle(IntPtr handle);
-    [DllImport("kernel32.dll", SetLastError=true)] private static extern IntPtr OpenThread(uint access, bool inherit, uint id);
-    [DllImport("kernel32.dll", SetLastError=true)] private static extern uint GetProcessIdOfThread(IntPtr thread);
-    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
-    private static extern IntPtr GetModuleHandleW(string name);
-    [DllImport("kernel32.dll", CharSet=CharSet.Ansi, ExactSpelling=true)]
-    private static extern IntPtr GetProcAddress(IntPtr module, string name);
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate int QueryThread(IntPtr thread, int infoClass, out IntPtr address, uint length, IntPtr returnedLength);
-    public static long ThreadStartAddress(int pid, int tid) {
-        var module = GetModuleHandleW("ntdll.dll");
-        var function = module == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(module,"NtQueryInformationThread");
-        if (function == IntPtr.Zero) throw new InvalidOperationException("Thread start-address query unavailable");
-        var query = Marshal.GetDelegateForFunctionPointer<QueryThread>(function);
-        var thread = OpenThread(0x0040,false,(uint)tid);
-        if (thread == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-        try {
-            if (GetProcessIdOfThread(thread) != (uint)pid) throw new InvalidOperationException("Thread owner changed");
-            IntPtr address;
-            // ThreadQuerySetWin32StartAddress, diagnostic runner only.
-            int status = query(thread,9,out address,(uint)IntPtr.Size,IntPtr.Zero);
-            if (status != 0) throw new InvalidOperationException(String.Format("NTSTATUS 0x{0:X8}",status));
-            return address.ToInt64();
-        } finally {
-            if (!CloseHandle(thread)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-        }
-    }
     public static bool InstanceMutexExists() {
         var handle = OpenMutexW(0x00100000,false,@"Local\Everon_SingleInstance_Mutex");
         if (handle == IntPtr.Zero) {
@@ -84,15 +55,6 @@ public static class EveronRuntimeProbe {
         }
         if (!CloseHandle(handle)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         return true;
-    }
-    public static bool HasMainWindow(int pid) {
-        bool found = false;
-        EnumWindows((window,param) => {
-            if (!OwnWindow(window,pid) || WindowClass(window) != "EveronMainWindow") return true;
-            found = true;
-            return false;
-        },IntPtr.Zero);
-        return found;
     }
     private static bool HasSettingsControls(IntPtr window, int pid) {
         return OwnWindow(GetDlgItem(window,1005),pid) && OwnWindow(GetDlgItem(window,1001),pid) &&
@@ -302,7 +264,7 @@ $os = [Environment]::OSVersion.Version.ToString()
 if ([EveronRuntimeProbe]::GetShellWindow() -eq [IntPtr]::Zero) {
     [ordered]@{ status='SKIPPED'; reason='No Explorer shell window in the runner session'; os=$os } |
         ConvertTo-Json | Tee-Object -FilePath $report
-    return
+    throw 'Explorer shell required for native UI tests'
 }
 $key = 'HKCU:\Software\Everon'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -310,37 +272,6 @@ $hadKey = Test-Path $key
 if ($hadKey -and @((Get-Item $key).GetValueNames()).Count -ne 0) { throw 'Existing Everon configuration; refusing to alter it' }
 if ((Test-Path $run) -and 'Everon' -in @((Get-Item $run).GetValueNames())) { throw 'Existing Everon autostart' }
 if ([EveronRuntimeProbe]::FindWindowW('EveronMainWindow','Everon') -ne [IntPtr]::Zero) { throw 'Existing Everon window' }
-$files = @([pscustomobject]@{ mode='C++'; path=$Baseline })
-foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast','CompactSafe')) {
-    if ($mode -eq 'CompactSafe' -and -not (Test-Path "$CandidateDir/Everon-CompactSafe.exe")) {
-        Write-Warning 'CompactSafe unavailable; continuing baseline comparisons'
-        continue
-    }
-    $files += [pscustomobject]@{ mode=$mode; path="$CandidateDir/Everon-$mode.exe" }
-}
-function Get-ThreadOrigins($process) {
-    try {
-        $modules = @($process.Modules | ForEach-Object {
-            [pscustomobject]@{ name=$_.ModuleName; start=$_.BaseAddress.ToInt64(); size=$_.ModuleMemorySize }
-        })
-        foreach ($thread in $process.Threads) {
-            $tid = $thread.Id
-            try {
-                $address = [EveronRuntimeProbe]::ThreadStartAddress($process.Id,$tid)
-                $module = $modules | Where-Object { $address -ge $_.start -and ($address-$_.start) -lt $_.size } | Select-Object -First 1
-                if ($null -eq $module) {
-                    [pscustomobject]@{ tid=$tid; status='UNMAPPED' }
-                } else {
-                    [pscustomobject]@{ tid=$tid; status='MAPPED'; module=$module.name; rva=('0x{0:X}' -f ($address-$module.start)) }
-                }
-            } catch {
-                [pscustomobject]@{ tid=$tid; status='UNAVAILABLE'; reason=$_.Exception.Message }
-            }
-        }
-    } catch {
-        [pscustomobject]@{ status='UNAVAILABLE'; reason=$_.Exception.Message }
-    }
-}
 function Wait-OwnedSettings($process, [IntPtr]$window) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
@@ -361,15 +292,12 @@ function Wait-Responsive($process, [IntPtr]$window) {
     } while ($clock.ElapsedMilliseconds -lt 5000)
     throw 'Main window not responsive after closing settings'
 }
-function Test-SettingsLifecycle($process, [IntPtr]$window, [string]$exe, [string]$mode) {
+function Test-SettingsLifecycle($process, [IntPtr]$window, [string]$exe) {
     # All messages target verified windows of the disposable test process.
     if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id)) { throw 'Main window owner changed' }
     $original = (Get-ItemProperty $key).PeriodSec
     $mutexExists = [EveronRuntimeProbe]::InstanceMutexExists()
-    if ($mode -ne 'C++' -and -not $mutexExists) { throw 'Zig primary does not retain its named mutex' }
-    $secondInstance = 'PASS'
-    $legacyEvidence = $null
-    # Zig must forward to the primary. The immutable C++ baseline has a scoped-guard defect.
+    if (-not $mutexExists) { throw 'Zig primary does not retain its named mutex' }
     $second = [Diagnostics.Process]::new()
     $second.StartInfo.FileName = $exe
     $second.StartInfo.UseShellExecute = $false
@@ -385,30 +313,13 @@ function Test-SettingsLifecycle($process, [IntPtr]$window, [string]$exe, [string
             $secondaryState = if ($second.HasExited) { "exit=$($second.ExitCode)" } else {
                 [EveronRuntimeProbe]::DescribeWindows($second.Id)
             }
-            if ($mode -eq 'C++' -and -not $mutexExists -and -not $second.HasExited -and
-                [EveronRuntimeProbe]::HasMainWindow($second.Id) -and
-                [EveronRuntimeProbe]::Responsive($window,$process.Id)) {
-                $secondInstance = 'KNOWN_LEGACY_DEFECT'
-                $legacyEvidence = "Primary mutex absent; secondary created own main window: $secondaryState"
-                Write-Warning $legacyEvidence
-            } else {
-                throw "$($_.Exception.Message); secondary pid=$($second.Id); $secondaryState"
-            }
+            throw "$($_.Exception.Message); secondary pid=$($second.Id); $secondaryState"
         }
-        if ($secondInstance -eq 'PASS') {
-            if (-not $second.WaitForExit(10000)) { throw "Second instance did not exit after opening settings: pid=$($second.Id)" }
-            if ($second.ExitCode -ne 0) { throw "Second instance exited with code $($second.ExitCode)" }
-        }
+        if (-not $second.WaitForExit(10000)) { throw "Second instance did not exit after opening settings: pid=$($second.Id)" }
+        if ($second.ExitCode -ne 0) { throw "Second instance exited with code $($second.ExitCode)" }
     } finally {
         if ($startedSecond -and -not $second.HasExited) { $second.Kill(); $second.WaitForExit() }
         $second.Dispose()
-    }
-    if ($secondInstance -eq 'KNOWN_LEGACY_DEFECT') {
-        if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
-            -not [EveronRuntimeProbe]::PostMessageW($window,0x8002,[UIntPtr]::Zero,[IntPtr]::Zero)) {
-            throw 'Cannot open baseline settings independently of known single-instance defect'
-        }
-        $dialog = Wait-OwnedSettings $process $window
     }
     $period = [EveronRuntimeProbe]::ReadText($dialog,1001,$process.Id)
     if ($period -ne [string]$original) { throw "Persisted period mismatch: expected=$original, actual='$period'" }
@@ -429,7 +340,7 @@ function Test-SettingsLifecycle($process, [IntPtr]$window, [string]$exe, [string
     Wait-Responsive $process $window
     if ((Get-ItemProperty $key).PeriodSec -ne 73) { throw 'Accepted edit not persisted' }
     return [ordered]@{
-        secondInstance=$secondInstance; retainedMutex=$mutexExists; legacyEvidence=$legacyEvidence
+        secondInstance='PASS'; retainedMutex=$mutexExists
         cancel='PASS'; accept='PASS'; registry='PASS'
     }
 }
@@ -807,141 +718,47 @@ function Test-TrayHotkeyLifecycle([string]$exe) {
     return $result
 }
 
-$rows = @()
-$uiRows = @()
+$settingsChecks = $null
 $timerRows = @()
 $trayHotkey = $null
-$failures = @()
+$completed = $false
+$exe = (Resolve-Path $Executable).Path
 try {
     if (-not $hadKey) { New-Item -Path $key | Out-Null }
-    $schedule = @(
-        for ($sample = 1; $sample -le $ComparisonRepetitions; $sample++) {
-            $entries = if ($sample -eq 1) { $files } else { @($files | Where-Object mode -in @('C++','ReleaseSafe')) }
-            if ($sample % 2 -eq 0) { [array]::Reverse($entries) }
-            foreach ($entry in $entries) {
-                [pscustomobject]@{ entry=$entry; sample=$sample }
-            }
-        }
-    )
-    foreach ($trial in $schedule) {
-        $entry = $trial.entry
-        $sample = $trial.sample
-        $dir = Join-Path $env:RUNNER_TEMP ("Everon-bench-" + $entry.mode)
-        New-Item -ItemType Directory -Force $dir | Out-Null
-        $exe = Join-Path $dir 'Everon.exe'
-        Copy-Item $entry.path $exe -Force
-        $states = if ($sample % 2 -eq 0) { @(1,0) } else { @(0,1) }
-        foreach ($enabled in $states) {
-            foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications')) {
-                New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
-            }
-            New-ItemProperty $key -Name PeriodSec -Value 59 -PropertyType DWord -Force | Out-Null
-            New-ItemProperty $key -Name Language -Value 'en' -PropertyType String -Force | Out-Null
-            New-ItemProperty $key -Name Enabled -Value $enabled -PropertyType DWord -Force | Out-Null
-            New-ItemProperty $key -Name Hotkey -Value '0,0,0' -PropertyType String -Force | Out-Null
-            $process = [Diagnostics.Process]::new()
-            $process.StartInfo.FileName = $exe
-            $process.StartInfo.WorkingDirectory = $dir
-            $process.StartInfo.UseShellExecute = $false
-            $started = $false
-            $window = [IntPtr]::Zero
-            try {
-                $clock = [Diagnostics.Stopwatch]::StartNew()
-                $started = $process.Start()
-                if (-not $started) { throw 'Process start failed' }
-                do {
-                    if ($process.HasExited) { throw "Everon exited before tray startup: $($entry.mode), enabled=$enabled, exit=$($process.ExitCode)" }
-                    $window = [EveronRuntimeProbe]::FindWindowW('EveronMainWindow','Everon')
-                    if ([EveronRuntimeProbe]::Responsive($window,$process.Id)) { break }
-                    Start-Sleep -Milliseconds 10
-                } while ($clock.ElapsedMilliseconds -lt 10000)
-                if (-not [EveronRuntimeProbe]::Responsive($window,$process.Id)) {
-                    throw "Responsive main window timeout: $($entry.mode), enabled=$enabled, hwnd=$window"
-                }
-                $startup = $clock.Elapsed.TotalMilliseconds
-                Start-Sleep -Seconds 2
-                if (-not [EveronRuntimeProbe]::Responsive($window,$process.Id)) { throw 'Main window not responsive after startup' }
-                $trayResult = [EveronRuntimeProbe]::TrayResult($window)
-                $process.Refresh()
-                $cpuStart = $process.TotalProcessorTime.TotalMilliseconds
-                $idleClock = [Diagnostics.Stopwatch]::StartNew()
-                Start-Sleep -Seconds $IdleSeconds
-                $idleClock.Stop()
-                $process.Refresh()
-                if ($process.HasExited) { throw 'Everon exited during idle measurement' }
-                $row = [ordered]@{
-                    mode=$entry.mode; enabled=[bool]$enabled; sample=$sample
-                    sha256=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-                    startupToResponsiveWindowMs=[math]::Round($startup,2)
-                    trayRectHresult=('0x{0:X8}' -f $trayResult)
-                    trayRectAvailable=($trayResult -eq 0)
-                    idleMeasuredMs=[math]::Round($idleClock.Elapsed.TotalMilliseconds,2)
-                    idleCpuMs=[math]::Round($process.TotalProcessorTime.TotalMilliseconds-$cpuStart,2)
-                    privateBytes=$process.PrivateMemorySize64
-                    workingSetBytes=$process.WorkingSet64
-                    threadCount=$process.Threads.Count
-                    handleCount=$process.HandleCount
-                }
-                # Sample thread origins only after all timed and memory measurements.
-                $row.threadOrigins = @(Get-ThreadOrigins $process)
-                if ($sample -eq 1 -and $enabled -eq 0 -and $entry.mode -in @('C++','ReleaseSafe')) {
-                    try {
-                        $uiResult = Test-SettingsLifecycle $process $window $exe $entry.mode
-                        $uiResult.languageAutoStart = Test-LanguageAutoStart $process $window $exe
-                        $uiStatus = if ($uiResult.secondInstance -eq 'KNOWN_LEGACY_DEFECT') {'KNOWN_LEGACY_DEFECT'} else {'PASS'}
-                        $uiRows += [pscustomobject]@{ mode=$entry.mode; sha256=$row.sha256; status=$uiStatus; checks=$uiResult }
-                    } catch {
-                        $uiRows += [pscustomobject]@{ mode=$entry.mode; sha256=$row.sha256; status='FAIL'; reason=$_.Exception.Message }
-                        $failures += [pscustomobject]@{ mode=$entry.mode; phase='settings'; reason=$_.Exception.Message }
-                        $popup = [EveronRuntimeProbe]::SettingsDialog($window,$process.Id)
-                        if ($popup -ne [IntPtr]::Zero) {
-                            [void][EveronRuntimeProbe]::PostMessageW($popup,0x111,[UIntPtr]2,[IntPtr]::Zero)
-                            Wait-Responsive $process $window
-                        }
-                    } finally {
-                        $uiRows[-1] | ConvertTo-Json -Depth 3 -Compress | Write-Host
-                    }
-                }
-                if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
-                    -not [EveronRuntimeProbe]::PostMessageW($window,0x10,[UIntPtr]::Zero,[IntPtr]::Zero)) {
-                    throw 'Could not request graceful exit of owned window'
-                }
-                if (-not $process.WaitForExit(5000) -or $process.ExitCode -ne 0) { throw 'Graceful exit failed' }
-                $rows += [pscustomobject]$row
-                $row | ConvertTo-Json -Depth 5 -Compress | Write-Host
-            } catch {
-                $failure = [pscustomobject]@{ mode=$entry.mode; enabled=[bool]$enabled; sample=$sample; reason=$_.Exception.Message }
-                $failures += $failure
-                $failure | ConvertTo-Json -Compress | Write-Host
-            } finally {
-                if ($started -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
-                $process.Dispose()
-            }
-        }
+    foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled')) {
+        New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
     }
-    foreach ($mode in @('C++','ReleaseSafe')) {
-        foreach ($state in @($false,$true)) {
-            $observations = @($rows | Where-Object { $_.mode -eq $mode -and $_.enabled -eq $state })
-            if ($observations.Count -ne $ComparisonRepetitions -or
-                @($observations.sha256 | Sort-Object -Unique).Count -ne 1 -or
-                @($observations.sample | Sort-Object -Unique).Count -ne $ComparisonRepetitions) {
-                $failures += [pscustomobject]@{ mode=$mode; enabled=$state; reason='Incomplete or inconsistent comparison samples' }
-            }
+    New-ItemProperty $key -Name PeriodSec -Value 59 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty $key -Name Language -Value 'en' -PropertyType String -Force | Out-Null
+    New-ItemProperty $key -Name Hotkey -Value '0,0,0' -PropertyType String -Force | Out-Null
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo.FileName = $exe
+    $process.StartInfo.WorkingDirectory = Split-Path $exe
+    $process.StartInfo.UseShellExecute = $false
+    $started = $false
+    try {
+        $started = $process.Start()
+        if (-not $started) { throw 'Application start failed' }
+        $window = Wait-OwnedMain $process
+        if ([EveronRuntimeProbe]::TrayResult($window) -ne 0) { throw 'Native tray registration failed' }
+        $settingsChecks = Test-SettingsLifecycle $process $window $exe
+        $settingsChecks.languageAutoStart = Test-LanguageAutoStart $process $window $exe
+        if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
+            -not [EveronRuntimeProbe]::PostMessageW($window,0x10,[UIntPtr]::Zero,[IntPtr]::Zero)) {
+            throw 'Cannot close owned application window'
         }
+        if (-not $process.WaitForExit(5000) -or $process.ExitCode -ne 0) { throw 'Graceful exit failed' }
+    } finally {
+        if ($started -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        $process.Dispose()
     }
-    # Reuse the exact same staged ReleaseSafe executable, after timed measurements.
-    $timerExe = Join-Path $env:RUNNER_TEMP 'Everon-bench-ReleaseSafe/Everon.exe'
-    $timerRows = @(Test-TimerLifecycle $timerExe)
+    $timerRows = @(Test-TimerLifecycle $exe)
     if ($timerRows.Count -ne 6 -or @($timerRows | Where-Object status -ne 'PASS').Count -ne 0) {
-        $failures += [pscustomobject]@{ mode='ReleaseSafe'; reason='Native timer lifecycle failed; see timerLifecycle' }
+        throw 'Native timer lifecycle failed'
     }
-    $trayHotkey = Test-TrayHotkeyLifecycle $timerExe
-    if ($trayHotkey.status -ne 'PASS') {
-        $failures += [pscustomobject]@{ mode='ReleaseSafe'; reason='Native tray/hotkey lifecycle failed; see trayHotkeyLifecycle' }
-    }
-} catch {
-    $failures += [pscustomobject]@{ mode='harness'; reason=$_.Exception.Message }
-    throw
+    $trayHotkey = Test-TrayHotkeyLifecycle $exe
+    if ($trayHotkey.status -ne 'PASS') { throw 'Native tray/hotkey lifecycle failed' }
+    $completed = $true
 } finally {
     # The preflight rejects an existing Everon Run value, so remove only our disposable test entry.
     if ((Test-Path $run) -and 'Everon' -in @((Get-Item $run).GetValueNames())) {
@@ -955,14 +772,10 @@ try {
         if (-not $hadKey -and @(Get-ChildItem $key).Count -eq 0) { Remove-Item $key }
     }
     [ordered]@{
-        status=$(if ($failures.Count -gt 0) {'FAILED'} else {'COMPLETED'})
-        failures=$failures; os=$os; idleSeconds=$IdleSeconds; comparisonRepetitions=$ComparisonRepetitions
-        note='C++ and ReleaseSafe repeated as requested; other modes measured once. Responsive hidden main window, not tray-ready startup. Tray rectangle HRESULT separately recorded. Mixed cache state; not cold startup, energy, wakeup or Windows 10/11 desktop evidence.'
-        measurements=$rows
-        settingsLifecycle=$uiRows
+        status=$(if ($completed) {'PASS'} else {'FAIL'}); os=$os
+        sha256=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+        settingsLifecycle=$settingsChecks
         timerLifecycle=$timerRows
         trayHotkeyLifecycle=$trayHotkey
     } | ConvertTo-Json -Depth 5 | Tee-Object -FilePath $report
 }
-
-if ($failures.Count -gt 0) { throw 'One or more runtime measurements failed; see runtime-summary.json' }
