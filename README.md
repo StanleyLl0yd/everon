@@ -8,7 +8,7 @@
 
 A lightweight native Windows tray utility that prevents automatic system sleep while it is enabled. Everon runs without a main window and is controlled from the system tray.
 
-**Source version:** 2.8.2 · **Platform:** Windows x64 · **Language:** C++20
+**Source version:** 3.0.0 · **Platform:** Windows 10/11 x64 · **Language:** Zig
 
 [GitHub Releases](https://github.com/StanleyLl0yd/everon/releases)
 
@@ -43,7 +43,7 @@ A lightweight native Windows tray utility that prevents automatic system sleep w
 
 Everon is a keep-awake utility. It prevents automatic system sleep while enabled, but does **not** intercept manual lock, sleep, sign-out, or shutdown commands and is not intended to bypass system or organization policies.
 
-When **Respect Battery Saver** is enabled and Windows Battery Saver becomes active, Everon temporarily releases its keep-awake request and suppresses synthetic F15/F16/F17 input until Battery Saver is no longer active. Existing installations keep the previous behavior unless this option is enabled.
+When **Respect Battery Saver** is enabled and Windows Battery Saver becomes active, Everon temporarily releases its keep-awake request and suppresses synthetic F15/F16/F17 input until Battery Saver is no longer active.
 
 The application is portable, requires no installer, and does not require administrator privileges. If **Start with Windows** is enabled, keep `Everon.exe` in a stable location; after moving the executable, enable autostart again so the stored path is updated.
 
@@ -58,23 +58,13 @@ The application is portable, requires no installer, and does not require adminis
 
 ## Build from source
 
-Requirements: Visual Studio or Visual Studio Build Tools with **Desktop development with C++**, and CMake 3.21 or newer.
+Install Zig 0.17.1 for Windows x64 and PowerShell 7. From the repository root:
 
 ```powershell
-cmake -S . -B build -A x64 -DBUILD_TESTING=ON
-cmake --build build --config Release --parallel
-ctest --test-dir build -C Release --output-on-failure
+./scripts/build.ps1
 ```
 
-The executable is normally created at:
-
-```text
-build\Release\Everon.exe
-```
-
-CI covers the Windows x64 Release build, timer behavior, hotkey parsing/serialization, Settings state, PowerManager behavior, battery-policy decisions, and SHA-256 generation for the build artifact.
-
-Main stack: C++20, native Win32 API, CMake, and CTest.
+The executable is `build/Release/Everon.exe`. CI verifies the native ReleaseSafe build, tests, PE resources and core UI scenarios. C++ v2.8.2 remains available on [legacy/cpp](https://github.com/StanleyLl0yd/everon/tree/legacy/cpp). Migration of old settings is not guaranteed.
 
 ## Verify a release checksum
 
@@ -92,6 +82,8 @@ The two SHA-256 values must match.
 ## License
 
 Licensed under the **PolyForm Noncommercial License 1.0.0**. See [LICENSE](LICENSE) for the full terms.
+
+Project and Zig notices are included in the release's `LICENSES.txt`; it is not required to run the application.
 
 Copyright © 2026 Stanley Lloyd.
 

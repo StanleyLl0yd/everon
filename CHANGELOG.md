@@ -7,6 +7,13 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## 3.0.0
+
+- Rewritten in native Zig/Win32 for Windows 10/11 x64, retaining the user-facing features, interface and six languages.
+- One portable EXE without additional runtime installation.
+- Fixed the single-instance mutex lifetime.
+- The final C++ version remains on `legacy/cpp`; old settings migration is not guaranteed.
+
 ## 2.8.2 — 2026-09-03
 
 ### Changed
