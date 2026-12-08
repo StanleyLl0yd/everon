@@ -1,0 +1,178 @@
+const std = @import("std");
+const a = @import("win32.zig");
+const dialogs = @import("dialogs.zig");
+const cfg = @import("settings.zig");
+const tm = @import("timer.zig");
+const l = @import("localization.zig");
+const H = a.Handle;
+const w = a.w;
+const Controls = extern struct { size: u32 = 8, flags: u32 = 0xc100 };
+const EnumProc = *const fn (H, isize) callconv(.c) i32;
+const TimerProc = *const fn (H, u32, usize, u32) callconv(.c) void;
+extern "kernel32" fn GetModuleHandleW(?a.Wide) callconv(.c) H;
+extern "kernel32" fn GetCurrentThreadId() callconv(.c) u32;
+extern "kernel32" fn ExitProcess(u32) callconv(.c) noreturn;
+extern "comctl32" fn InitCommonControlsEx(*const Controls) callconv(.c) i32;
+extern "user32" fn EnumThreadWindows(u32, EnumProc, isize) callconv(.c) i32;
+extern "user32" fn IsWindowVisible(H) callconv(.c) i32;
+extern "user32" fn GetWindow(H, u32) callconv(.c) H;
+extern "user32" fn GetClassNameW(H, [*]u16, i32) callconv(.c) i32;
+extern "user32" fn GetDlgItemTextW(H, i32, [*]u16, i32) callconv(.c) u32;
+extern "user32" fn SetTimer(H, usize, u32, TimerProc) callconv(.c) usize;
+extern "user32" fn KillTimer(H, usize) callconv(.c) i32;
+extern "user32" fn PostMessageW(H, u32, usize, isize) callconv(.c) i32;
+
+const Case = enum { duration_cancel, duration_min, duration_max, duration_low_invalid, duration_high_invalid, until_cancel, until_accept, about };
+const Search = struct { control: i32, owner: H = null, result: H = null };
+var scenario: Case = .duration_cancel;
+var language: l.Language = .english;
+var stage: u8 = 0;
+var deadline: u64 = 0;
+var observed_warning: bool = false;
+
+fn classEquals(hwnd: H, expected: []const u16) bool {
+    var buf: [64]u16 = undefined;
+    const n = GetClassNameW(hwnd, &buf, buf.len);
+    return n > 0 and std.mem.eql(u16, buf[0..@intCast(n)], expected);
+}
+fn findProc(hwnd: H, lp: isize) callconv(.c) i32 {
+    const search: *Search = @ptrFromInt(@as(usize, @bitCast(lp)));
+    if (IsWindowVisible(hwnd) == 0 or !classEquals(hwnd, w("#32770")) or a.GetDlgItem(hwnd, search.control) == null) return 1;
+    if (search.owner != null and GetWindow(hwnd, 4) != search.owner) return 1;
+    search.result = hwnd;
+    return 0;
+}
+fn find(control: i32, owner: H) H {
+    var search: Search = .{ .control = control, .owner = owner };
+    _ = EnumThreadWindows(GetCurrentThreadId(), findProc, a.param(&search));
+    return search.result;
+}
+fn textEquals(hwnd: H, id: i32, expected: []const u16) bool {
+    var buf: [256]u16 = undefined;
+    const n = GetDlgItemTextW(hwnd, id, &buf, buf.len);
+    return std.mem.eql(u16, buf[0..n], expected);
+}
+fn require(ok: bool, code: u32) void {
+    if (!ok) ExitProcess(code);
+}
+fn command(hwnd: H, id: usize) void {
+    require(PostMessageW(hwnd, 0x111, id, 0) != 0, 80);
+}
+fn setMinutes(hwnd: H, minutes: u32) void {
+    require(a.SetDlgItemInt(hwnd, 1031, minutes, 0) != 0, 81);
+}
+fn checkAbout(hwnd: H) void {
+    require(textEquals(hwnd, 1022, l.get(language, .AboutVersion)), 82);
+    require(textEquals(hwnd, 1023, l.get(language, .AboutTagline)), 83);
+    require(textEquals(hwnd, 1024, w("Stanley Lloyd")), 84);
+    require(textEquals(hwnd, 1025, l.get(language, .AboutLicense)), 85);
+    for ([_]i32{1026, 1035}) |id| {
+        const control = a.GetDlgItem(hwnd, id);
+        require(control != null and classEquals(control, w("SysLink")), 86);
+        require((a.GetWindowLongPtrW(control, -16) & 0x10000) != 0, 87);
+    }
+    require(textEquals(hwnd, 1, l.get(language, .ButtonOK)), 88);
+}
+fn drive(_: H, _: u32, _: usize, _: u32) callconv(.c) void {
+    require(tm.tickNow() < deadline, 90);
+    const control: i32 = switch (scenario) {
+        .about => 1022,
+        .until_cancel, .until_accept => 1033,
+        else => 1031,
+    };
+    const hwnd = find(control, null) orelse return;
+    if (stage == 0) {
+        switch (scenario) {
+            .about => {
+                checkAbout(hwnd);
+                stage = 3;
+                command(hwnd, 1);
+            },
+            .until_cancel, .until_accept => {
+                require(textEquals(hwnd, 1032, l.get(language, .QuickUntilLabel)), 91);
+                const picker = a.GetDlgItem(hwnd, 1033);
+                require(classEquals(picker, w("SysDateTimePick32")), 92);
+                var time = tm.localNow();
+                time.hour = 12;
+                time.minute = 34;
+                time.second = 0;
+                time.milliseconds = 0;
+                require(a.SendMessageW(picker, 0x1002, 0, a.param(&time)) != 0, 93);
+                stage = 3;
+                command(hwnd, if (scenario == .until_cancel) 2 else 1);
+            },
+            else => {
+                require(textEquals(hwnd, 1030, l.get(language, .QuickDurationLabel)), 94);
+                var valid: i32 = 0;
+                require(a.GetDlgItemInt(hwnd, 1031, &valid, 0) == 30 and valid != 0, 95);
+                const minutes: u32 = switch (scenario) {
+                    .duration_min => 5,
+                    .duration_max => 1440,
+                    .duration_low_invalid => 4,
+                    .duration_high_invalid => 1441,
+                    else => 47,
+                };
+                setMinutes(hwnd, minutes);
+                stage = if (scenario == .duration_low_invalid or scenario == .duration_high_invalid) 1 else 3;
+                command(hwnd, if (scenario == .duration_cancel) 2 else 1);
+            },
+        }
+    } else if (stage == 1) {
+        const warning = find(1, hwnd) orelse return;
+        observed_warning = true;
+        stage = 2;
+        command(warning, 1);
+    } else if (stage == 2) {
+        if (find(1, hwnd) != null) return;
+        setMinutes(hwnd, 47);
+        stage = 3;
+        command(hwnd, 1);
+    }
+}
+fn start(which: Case, lang: l.Language) usize {
+    scenario = which;
+    language = lang;
+    stage = 0;
+    observed_warning = false;
+    deadline = tm.tickNow() + 10000;
+    const timer = SetTimer(null, 0, 50, drive);
+    require(timer != 0, 96);
+    return timer;
+}
+fn stop(timer: usize) void {
+    require(KillTimer(null, timer) != 0, 97);
+    require(stage == 3, 98);
+}
+pub fn main() u8 {
+    if (InitCommonControlsEx(&.{}) == 0) return 1;
+    const instance = GetModuleHandleW(null) orelse return 2;
+    for ([_]Case{ .duration_cancel, .duration_min, .duration_max, .duration_low_invalid, .duration_high_invalid, .until_cancel, .until_accept }) |which| {
+        var settings: cfg.Settings = .{};
+        settings.language = .english;
+        settings.timer.mode = .duration;
+        settings.timer.duration_minutes = 30;
+        const timer = start(which, .english);
+        const accepted = dialogs.quick(instance, null, &settings, which == .until_cancel or which == .until_accept);
+        stop(timer);
+        switch (which) {
+            .duration_cancel, .until_cancel => {
+                if (accepted or settings.timer.mode != .duration or settings.timer.duration_minutes != 30) return 3;
+            },
+            .duration_min, .duration_max, .duration_low_invalid, .duration_high_invalid => {
+                const expected: u32 = switch (which) { .duration_min => 5, .duration_max => 1440, else => 47 };
+                if (!accepted or settings.timer.mode != .duration or settings.timer.duration_minutes != expected) return 4;
+                if ((which == .duration_low_invalid or which == .duration_high_invalid) and !observed_warning) return 5;
+            },
+            .until_accept => {
+                if (!accepted or settings.timer.mode != .until_time or settings.timer.until_time.hour != 12 or settings.timer.until_time.minute != 34) return 6;
+            },
+            else => unreachable,
+        }
+    }
+    for (std.enums.values(l.Language)) |lang| {
+        const timer = start(.about, lang);
+        dialogs.about(instance, null, lang);
+        stop(timer);
+    }
+    return 0;
+}

@@ -78,6 +78,16 @@ jobs:
             zig test windows/zig/tests.zig -target x86_64-windows.win10 -O $mode -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32
             if ($LASTEXITCODE -ne 0) { throw "Zig native tests failed: $mode" }
           }
+      - name: Verify native Quick Timer and About dialog resources
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          New-Item -ItemType Directory -Force -Path zig-out | Out-Null
+          zig build-exe windows/zig/dialogs_probe.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 "-femit-bin=zig-out/dialogs-probe.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Native dialog probe build failed' }
+          & ./zig-out/dialogs-probe.exe
+          if ($LASTEXITCODE -ne 0) { throw "Native dialog probe failed: $LASTEXITCODE" }
+          Write-Host 'PASS: duration cancel/min/max/invalid low/invalid high, until cancel/accept, About all six languages and native SysLink tab stops'
       - name: Build native Windows executable candidates
         shell: pwsh
         run: |
