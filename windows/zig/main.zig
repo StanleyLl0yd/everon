@@ -141,7 +141,7 @@ const App = struct {
     }
     fn expire(self: *App) bool {
         if (!self.settings.enabled or self.settings.timer.mode == .indefinite) return false;
-        if (self.settings.timer.end_utc == 0) {
+        if (!tm.validDeadline(self.settings.timer.end_utc)) {
             self.disable(false);
             self.warn(.ErrorTimerState);
             return true;

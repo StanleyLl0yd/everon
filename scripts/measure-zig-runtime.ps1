@@ -284,12 +284,12 @@ function Wait-PersistedExpiry($process) {
 function Test-TimerLifecycle([string]$exe) {
     $result = @()
     # Seed only the disposable profile; never change the system clock or send keys.
-    foreach ($scenario in @('expired-duration','expired-until','expiry-in-settings','restart-disabled')) {
+    foreach ($scenario in @('expired-duration','expired-until','expiry-in-settings','restart-disabled','corrupt-duration','corrupt-until')) {
         if ([EveronRuntimeProbe]::FindWindowW('EveronMainWindow','Everon') -ne [IntPtr]::Zero) {
             throw 'Unexpected existing main window before timer lifecycle test'
         }
         if ($scenario -ne 'restart-disabled') {
-            $timerMode = if ($scenario -eq 'expired-until') { 2 } else { 1 }
+            $timerMode = if ($scenario -in @('expired-until','corrupt-until')) { 2 } else { 1 }
             $deadline = if ($scenario -eq 'expiry-in-settings') {
                 [DateTime]::UtcNow.AddSeconds(15).ToFileTimeUtc()
             } else {
@@ -302,7 +302,16 @@ function Test-TimerLifecycle([string]$exe) {
             New-ItemProperty $key -Name Enabled -Value 1 -PropertyType DWord -Force | Out-Null
             New-ItemProperty $key -Name TimerMode -Value $timerMode -PropertyType DWord -Force | Out-Null
             New-ItemProperty $key -Name TimerDuration -Value 5 -PropertyType DWord -Force | Out-Null
-            New-ItemProperty $key -Name TimerEndUtc -Value $deadline -PropertyType QWord -Force | Out-Null
+            if ($scenario -like 'corrupt-*') {
+                $registry = Get-Item $key
+                try {
+                    $registry.SetValue('TimerEndUtc',[long]::MinValue,[Microsoft.Win32.RegistryValueKind]::QWord)
+                } finally {
+                    $registry.Dispose()
+                }
+            } else {
+                New-ItemProperty $key -Name TimerEndUtc -Value $deadline -PropertyType QWord -Force | Out-Null
+            }
         }
         $process = [Diagnostics.Process]::new()
         $process.StartInfo.FileName = $exe
@@ -551,7 +560,7 @@ try {
     # Reuse the exact same staged ReleaseSafe executable, after timed measurements.
     $timerExe = Join-Path $env:RUNNER_TEMP 'Everon-bench-ReleaseSafe/Everon.exe'
     $timerRows = @(Test-TimerLifecycle $timerExe)
-    if ($timerRows.Count -ne 4 -or @($timerRows | Where-Object status -ne 'PASS').Count -ne 0) {
+    if ($timerRows.Count -ne 6 -or @($timerRows | Where-Object status -ne 'PASS').Count -ne 0) {
         $failures += [pscustomobject]@{ mode='ReleaseSafe'; reason='Native timer lifecycle failed; see timerLifecycle' }
     }
     $trayHotkey = Test-TrayHotkeyLifecycle $timerExe

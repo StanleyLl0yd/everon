@@ -118,8 +118,12 @@ fn nextUntilUtc(now: SystemTime, until: SystemTime, convert: *const fn (SystemTi
     return 0;
 }
 
+pub fn validDeadline(target: u64) bool {
+    return target != 0 and target <= std.math.maxInt(i64);
+}
+
 fn remainingUtc(target: u64, now: u64) u32 {
-    if (target <= now) return 0;
+    if (!validDeadline(target) or target <= now) return 0;
     const diff = target - now;
     const ms = diff / ticks_per_ms + @as(u64, @intFromBool(diff % ticks_per_ms != 0));
     return @intCast(@min(ms, infinite));
@@ -273,8 +277,18 @@ test "local minute boundary, year rollover, leap day and DST gap" {
     try std.testing.expectEqual(utcFileTime(.{ .year = 2026, .month = 10, .day = 25, .hour = 1, .minute = 30 }), nextUntilUtc(fall, .{ .hour = 1, .minute = 30 }, identity));
 }
 
-test "corrupt large UTC deadlines do not overflow rounding" {
-    try std.testing.expectEqual(infinite, remainingUtc(std.math.maxInt(u64), 0));
+test "invalid FILETIME deadlines expire without overflow or monotonic restoration" {
+    try std.testing.expect(!validDeadline(0));
+    try std.testing.expect(!validDeadline(0x8000000000000000));
+    try std.testing.expect(validDeadline(std.math.maxInt(i64)));
+    try std.testing.expectEqual(infinite, remainingUtc(std.math.maxInt(i64), 0));
+    try std.testing.expectEqual(@as(u32,0), remainingUtc(std.math.maxInt(u64), 0));
+    for ([_]Mode{.duration,.until_time}) |mode| {
+        var corrupted: Timer = .{ .mode = mode, .end_utc = 0x8000000000000000 };
+        corrupted.restoreDeadline();
+        try std.testing.expectEqual(@as(u64,0),corrupted.monotonic_deadline_ms);
+        try std.testing.expect(corrupted.expired());
+    }
     try std.testing.expectEqual(@as(u32, 1), remainingUtc(10001, 10000));
     try std.testing.expectEqual(@as(u32, 0), remainingUtc(1, 2));
 }
