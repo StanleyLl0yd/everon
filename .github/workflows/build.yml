@@ -25,6 +25,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Validate PowerShell syntax
+        shell: pwsh
+        run: |
+          foreach ($script in Get-ChildItem scripts -Filter '*.ps1') {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($script.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -ne 0) { $errors | Format-List; throw "PowerShell parse failure: $script" }
+          }
+
       - name: Install pinned Zig
         shell: pwsh
         run: ./scripts/install-zig.ps1
