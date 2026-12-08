@@ -8,6 +8,14 @@ on:
       - '.github/workflows/zig-migration.yml'
       - 'scripts/inspect-zig-candidates.ps1'
       - 'scripts/measure-zig-runtime.ps1'
+      - 'scripts/verify-version.ps1'
+      - 'src/Version.h'
+      - 'src/app.rc'
+      - 'src/resource.h'
+      - 'src/app.manifest'
+      - 'src/Everon.ico'
+      - 'README*.md'
+      - 'CHANGELOG*.md'
   workflow_dispatch:
 
 permissions:
@@ -34,6 +42,172 @@ jobs:
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
             if ($errors.Count -ne 0) { $errors | Format-List; throw "PowerShell parse failure: $script" }
+          }
+      - name: Verify candidate version metadata
+        shell: pwsh
+        run: |
+          ./scripts/verify-version.ps1
+          $header = Get-Content src/Version.h -Raw
+          $parts = @('MAJOR','MINOR','PATCH') | ForEach-Object {
+            $match = [regex]::Match($header, "(?m)^#define VER_${_} (\d+)\s*$")
+            if (-not $match.Success) { throw "Missing version component: $_" }
+            $match.Groups[1].Value
+          }
+          $version = if ($parts[2] -eq '0') { $parts[0..1] -join '.' } else { $parts -join '.' }
+          $source = Get-Content windows/zig/localization.zig -Raw
+          $match = [regex]::Match($source, '(?m)^pub const version = "([0-9.]+)";\s*
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'zig-0.17.1.zip'
+          Invoke-WebRequest 'https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip' -OutFile $archive
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e') { throw 'Zig download SHA-256 mismatch' }
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
+          $zigDir = Join-Path $env:RUNNER_TEMP 'zig-x86_64-windows-0.17.1'
+          if ((& "$zigDir/zig.exe" version) -ne '0.17.1') { throw 'Incorrect Zig version' }
+          $zigDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Test native behavior
+        shell: pwsh
+        run: |
+          foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast')) {
+            zig test windows/zig/tests.zig -target x86_64-windows.win10 -O $mode -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32
+            if ($LASTEXITCODE -ne 0) { throw "Zig native tests failed: $mode" }
+          }
+      - name: Build native Windows executable candidates
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path zig-out | Out-Null
+          foreach ($mode in @('ReleaseSafe','ReleaseSmall','ReleaseFast')) {
+            $output = "zig-out/Everon-$mode.exe"
+            zig build-exe windows/zig/main.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O $mode -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 "-femit-bin=$output"
+            if ($LASTEXITCODE -ne 0) { throw "Zig executable build failed: $mode" }
+            Get-Item $output | Select-Object Name,Length
+            Get-FileHash $output -Algorithm SHA256
+          }
+      - name: Build experimental compact safe candidate
+        id: compact
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          zig build-exe windows/zig/compact.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 "-femit-bin=zig-out/Everon-CompactSafe.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Compact safe build failed' }
+          Get-Item zig-out/Everon-CompactSafe.exe | Select-Object Name,Length
+          Get-FileHash zig-out/Everon-CompactSafe.exe -Algorithm SHA256
+      - name: Verify experimental safety checks
+        id: safety
+        if: steps.compact.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force zig-evidence | Out-Null
+          zig build-exe windows/zig/safety_probe.zig -target x86_64-windows.win10 -O ReleaseSafe -lkernel32 "-femit-bin=zig-out/safety-probe.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Safety probe build failed' }
+          $PSNativeCommandUseErrorActionPreference = $false
+          $results = [ordered]@{}
+          $debugSource = Join-Path $env:RUNNER_TEMP 'zig-x86_64-windows-0.17.1/lib/std/debug.zig'
+          if (Test-Path $debugSource) { Select-String -Path $debugSource -Pattern 'simple_panic|exit\(3\)' -Context 2,5 | Tee-Object zig-evidence/panic-source.txt }
+          try {
+            foreach ($value in @('ok','panic','bounds','overflow')) {
+              $env:EVERON_SAFETY_PROBE = $value
+              & ./zig-out/safety-probe.exe
+              $results[$value] = $LASTEXITCODE
+            }
+          } finally {
+            Remove-Item Env:EVERON_SAFETY_PROBE -ErrorAction SilentlyContinue
+            $results | ConvertTo-Json | Tee-Object zig-evidence/safety-probe.json
+          }
+          if ($results.ok -ne 0) { throw 'Safety probe positive control failed' }
+          # The pinned Zig handler terminates via exit(3) on Windows.
+          # Compare explicit panic with each independently triggered safety failure.
+          if ($results.panic -ne 3 -or $results.bounds -ne 3 -or $results.overflow -ne 3) {
+            throw 'Bounds/overflow checks did not produce the expected panic exit'
+          }
+          # The last subprocess intentionally failed; the validated experiment passed.
+          exit 0
+      - name: Build comparable C++ baseline
+        shell: pwsh
+        run: |
+          cmake -S . -B build-baseline -A x64 -T v143 -DBUILD_TESTING=OFF -DEVERON_WARNINGS_AS_ERRORS=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline configure failed' }
+          cmake --build build-baseline --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline build failed' }
+      - name: Probe stack protector without libc
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          New-Item -ItemType Directory -Force zig-evidence | Out-Null
+          zig build-exe --help | Select-String 'stack|control.flow|cet|guard' | Tee-Object zig-evidence/compiler-options.txt
+          zig build-exe windows/zig/main.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -fstack-protector -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 "-femit-bin=zig-out/stack-probe.exe" 2>&1 | Tee-Object zig-evidence/stack-probe.txt
+          $code = $LASTEXITCODE
+          "stack protector probe exit code: $code" | Tee-Object -Append zig-evidence/stack-probe.txt
+          if ($code -eq 0) {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            $dumpbin = Get-ChildItem (Join-Path $vs 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe') |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+            if (-not $dumpbin) { throw 'dumpbin missing' }
+            & $dumpbin /headers /imports /loadconfig zig-out/stack-probe.exe | Tee-Object zig-evidence/stack-probe-pe.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Stack probe PE inspection failed' }
+            & $dumpbin /disasm zig-out/stack-probe.exe > zig-evidence/stack-probe-disasm.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Stack probe disassembly failed' }
+          }
+          exit 0
+      - name: Probe self-hosted Windows stack checking
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $probe = 'zig-out/stack-check-probe.exe'
+          $source = (Resolve-Path windows/zig/stack_check_probe.zig).Path
+          $log = Join-Path (Resolve-Path zig-evidence).Path 'stack-check-probe.txt'
+          # The self-hosted COFF linker previously failed while flushing a relative import-library path.
+          Push-Location zig-out
+          try {
+            zig build-exe $source -target x86_64-windows.win10 -O ReleaseSafe -fno-llvm -fstack-check -lkernel32 "-femit-bin=stack-check-probe.exe" 2>&1 | Tee-Object $log
+            $code = $LASTEXITCODE
+          } finally {
+            Pop-Location
+          }
+          "self-hosted stack-check build exit code: $code" | Tee-Object -Append zig-evidence/stack-check-probe.txt
+          if ($code -eq 0) {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            $dumpbin = Get-ChildItem (Join-Path $vs 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe') |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+            if (-not $dumpbin) { throw 'dumpbin missing' }
+            & $dumpbin /headers /imports /loadconfig $probe | Tee-Object zig-evidence/stack-check-pe.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Stack-check PE inspection failed' }
+            & $dumpbin /disasm $probe > zig-evidence/stack-check-disasm.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Stack-check disassembly failed' }
+            & $probe
+            if ($LASTEXITCODE -ne 0) { throw 'Stack-check probe positive control failed' }
+          }
+          # Build rejection is experimental evidence, not a mitigation or release waiver.
+          exit 0
+      - name: Inspect PE and compare baseline
+        shell: pwsh
+        run: ./scripts/inspect-zig-candidates.ps1
+      - name: Measure native process runtime (when shell is available)
+        shell: pwsh
+        run: ./scripts/measure-zig-runtime.ps1
+      - name: Report compact experiment failure after baseline evidence
+        if: always() && (steps.compact.outcome == 'failure' || steps.safety.outcome == 'failure')
+        shell: pwsh
+        run: throw 'Experimental CompactSafe build or safety proof failed'
+      - name: Upload non-release evidence and candidates
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Everon-Zig-migration-evidence
+          path: |
+            zig-evidence/
+            zig-out/Everon-*.exe
+            build-baseline/Release/Everon.exe
+          if-no-files-found: warn
+          retention-days: 7
+)
+          if (-not $match.Success -or $match.Groups[1].Value -cne $version) {
+            throw "Zig About version must match src/Version.h: $version"
           }
       - name: Install pinned Zig
         shell: pwsh
@@ -143,7 +317,7 @@ jobs:
           # The self-hosted COFF linker previously failed while flushing a relative import-library path.
           Push-Location zig-out
           try {
-            zig build-exe $source -target x86_64-windows.win10 -O ReleaseSafe -fno-llvm -fstack-check -lkernel32 -femit-bin=stack-check-probe.exe 2>&1 | Tee-Object $log
+            zig build-exe $source -target x86_64-windows.win10 -O ReleaseSafe -fno-llvm -fstack-check -lkernel32 "-femit-bin=stack-check-probe.exe" 2>&1 | Tee-Object $log
             $code = $LASTEXITCODE
           } finally {
             Pop-Location

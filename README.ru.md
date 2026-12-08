@@ -56,7 +56,23 @@ Everon предназначен для предотвращения автома
    - один клик — открытие **Настроек**.
 4. При необходимости настройте поведение дисплея и батареи, отправку клавиш, таймер, горячую клавишу, уведомления, язык и автозапуск.
 
-## Сборка из исходного кода
+## Миграция на Zig для Windows 10/11 (версия в разработке)
+
+Следующая нативная реализация Windows x64 разрабатывается на Zig исключительно для Windows 10 и Windows 11. Стабильные выпуски пока используют C++. Последняя версия исходного кода на C++ сохранена в ветке [legacy/cpp](https://github.com/StanleyLl0yd/everon/tree/legacy/cpp) для желающих продолжить её поддержку.
+
+Кандидат на Zig использует Win32 API напрямую и существующие нативные ресурсы. Это не готовый выпуск: проверки механизмов защиты, совместимости с реальным рабочим столом и полного соответствия поведения обязательны. Подробнее: [миграция #36](https://github.com/StanleyLl0yd/everon/issues/36).
+
+Для сборки и тестирования кандидата на Windows x64 используйте фиксированную версию Zig 0.17.1 из [процесса CI миграции](.github/workflows/zig-migration.yml):
+
+```powershell
+New-Item -ItemType Directory -Force zig-out | Out-Null
+zig test windows/zig/tests.zig -target x86_64-windows.win10 -O ReleaseSafe -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32
+zig build-exe windows/zig/main.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 "-femit-bin=zig-out/Everon.exe"
+```
+
+Полученный исполняемый файл предназначен для разработки, а не для стабильного выпуска.
+
+## Сборка стабильной версии на C++ из исходного кода
 
 Требуются Visual Studio или Visual Studio Build Tools с компонентом **Desktop development with C++**, а также CMake 3.21 или новее.
 

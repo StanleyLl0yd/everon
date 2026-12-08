@@ -56,7 +56,23 @@ The application is portable, requires no installer, and does not require adminis
    - single-click to open **Settings**.
 4. Configure display behavior, battery policy, optional key presses, timer mode, hotkey, notifications, language, and autostart as needed.
 
-## Build from source
+## Windows 10/11 Zig migration (development preview)
+
+The next native Windows x64 implementation is being developed in Zig for Windows 10 and Windows 11 only. Stable downloads still use the C++ implementation. The final C++ source remains available on [legacy/cpp](https://github.com/StanleyLl0yd/everon/tree/legacy/cpp) for anyone who wants to maintain it.
+
+The Zig candidate uses direct Win32 APIs and the existing native resources. It is not a production release: security mitigations, desktop compatibility and full behavior verification remain release requirements. See [migration #36](https://github.com/StanleyLl0yd/everon/issues/36).
+
+To build and test the development candidate on Windows x64, use the pinned Zig 0.17.1 toolchain from the [migration workflow](.github/workflows/zig-migration.yml):
+
+```powershell
+New-Item -ItemType Directory -Force zig-out | Out-Null
+zig test windows/zig/tests.zig -target x86_64-windows.win10 -O ReleaseSafe -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32
+zig build-exe windows/zig/main.zig src/app.rc src/app.manifest -target x86_64-windows.win10 -O ReleaseSafe -fstrip --subsystem windows -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 "-femit-bin=zig-out/Everon.exe"
+```
+
+The generated executable is a development candidate, not an approved release.
+
+## Build stable C++ from source
 
 Requirements: Visual Studio or Visual Studio Build Tools with **Desktop development with C++**, and CMake 3.21 or newer.
 

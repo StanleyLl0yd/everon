@@ -85,3 +85,10 @@ coverage/
 .env
 .env.*
 *.local
+
+# Zig migration build and evidence
+/.zig-cache/
+/zig-cache/
+/zig-out/
+/zig-evidence/
+/build-baseline/
