@@ -59,6 +59,72 @@ static BOOL writeAll(int fd, const unsigned char *data, size_t length) {
     }
     return YES;
 }
+static int openPrivateRoot(NSURL *root) {
+    if (!root.isFileURL) return -1;
+    int fd = open(root.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat status;
+    if (fstat(fd, &status) != 0 || !S_ISDIR(status.st_mode) ||
+        status.st_uid != geteuid() || (status.st_mode & 077)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+static BOOL writeEnvelopeFile(int root, const char *name, NSData *data) {
+    int fd = openat(root, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return NO;
+    BOOL ok = writeAll(fd, data.bytes, data.length) && fsync(fd) == 0;
+    if (close(fd) != 0) ok = NO;
+    return ok;
+}
+static NSData *readEnvelopeFile(int root, const char *name, NSUInteger limit) {
+    // O_NONBLOCK prevents a substituted special file from blocking before fstat.
+    int fd = openat(root, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) return nil;
+    struct stat status;
+    if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode) || status.st_nlink != 1 ||
+        status.st_uid != geteuid() || (status.st_mode & 077) ||
+        status.st_size <= 0 || (uint64_t)status.st_size > limit) {
+        close(fd);
+        return nil;
+    }
+    NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)status.st_size];
+    unsigned char *bytes = data.mutableBytes;
+    NSUInteger offset = 0;
+    while (offset < data.length) {
+        ssize_t n = read(fd, bytes + offset, data.length - offset);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { close(fd); return nil; }
+        offset += (NSUInteger)n;
+    }
+    unsigned char extra;
+    ssize_t tail;
+    do { tail = read(fd, &extra, 1); } while (tail < 0 && errno == EINTR);
+    close(fd);
+    return tail == 0 ? [data copy] : nil;
+}
+BOOL EveronWriteUpdateEnvelope(NSURL *privateRoot, NSData *manifest, NSData *signature, NSData *archive) {
+    if (!manifest.length || manifest.length > 1024 || signature.length != 384 ||
+        !archive.length || archive.length > 32*1024*1024) return NO;
+    int root = openPrivateRoot(privateRoot);
+    if (root < 0) return NO;
+    BOOL ok = writeEnvelopeFile(root, "manifest.txt", manifest) &&
+        writeEnvelopeFile(root, "manifest.sig", signature) &&
+        writeEnvelopeFile(root, "candidate.zip", archive) && fsync(root) == 0;
+    close(root);
+    return ok;
+}
+NSDictionary<NSString *, NSData *> *EveronReadUpdateEnvelope(NSURL *privateRoot) {
+    int root = openPrivateRoot(privateRoot);
+    if (root < 0) return nil;
+    NSData *manifest = readEnvelopeFile(root, "manifest.txt", 1024);
+    NSData *signature = readEnvelopeFile(root, "manifest.sig", 384);
+    NSData *archive = readEnvelopeFile(root, "candidate.zip", 32*1024*1024);
+    close(root);
+    if (!manifest || signature.length != 384 || !archive) return nil;
+    return @{@"manifestBytes": manifest, @"signatureBytes": signature, @"archiveBytes": archive};
+}
 // Everon packages a deliberately restricted ZIP32 profile: regular ASCII
 // named files, no extra fields, descriptors, encryption, comments or links.
 // All offsets and sizes are checked before the payload reaches native zlib.
@@ -210,11 +276,10 @@ static BOOL validateBundle(NSURL *root, NSString *version) {
 BOOL EveronExtractUpdateBundle(NSData *data, NSString *version, NSURL *privateRoot) {
     if (!privateRoot.isFileURL || !data.length || data.length > 32*1024*1024 ||
         !EveronVersionNewer(version, @"0.0.0")) return NO;
-    int root = open(privateRoot.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int root = openPrivateRoot(privateRoot);
     if (root < 0) return NO;
-    struct stat status;
-    BOOL ok = fstat(root, &status) == 0 && S_ISDIR(status.st_mode) && status.st_uid == geteuid() && !(status.st_mode & 077);
-    if (ok) {
+    BOOL ok = YES;
+    {
         for (size_t i = 0; i < directoryCount; i++)
             if (mkdirat(root, directories[i], 0700) != 0) { ok = NO; break; }
     }
@@ -269,7 +334,15 @@ NSURL *EveronStageUpdate(NSDictionary<NSString *, id> *offer, NSData *data, NSSt
     free(storage);
     struct stat stageStat;
     BOOL ok = lstat(root.fileSystemRepresentation, &stageStat) == 0 && stageStat.st_dev == originalStat.st_dev &&
-        EveronExtractUpdateBundle(data, verified[@"version"], root) &&
+        EveronWriteUpdateEnvelope(root, manifest, signature, data);
+    // Extract the reauthenticated on-disk bytes, not a separately supplied bundle.
+    NSDictionary *stored = ok ? EveronReadUpdateEnvelope(root) : nil;
+    NSDictionary *storedManifest = stored ? EveronAuthenticatePinnedManifest(stored[@"manifestBytes"], stored[@"signatureBytes"], currentVersion) : nil;
+    NSDictionary *storedAsset = storedManifest[@"assets"][@"macos-universal"];
+    NSData *storedArchive = stored[@"archiveBytes"];
+    ok = storedManifest && [storedManifest isEqual:verified] &&
+        EveronMatchesUpdateAsset(storedArchive, [storedAsset[@"size"] unsignedIntegerValue], storedAsset[@"sha256"]) &&
+        EveronExtractUpdateBundle(storedArchive, storedManifest[@"version"], root) &&
         preserveQuarantine(original, [root URLByAppendingPathComponent:@"Everon.app" isDirectory:YES]);
     if (!ok) { [NSFileManager.defaultManager removeItemAtURL:root error:NULL]; return nil; }
     return root;
