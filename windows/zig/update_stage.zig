@@ -131,7 +131,7 @@ fn refuseElevation(token: H) !void {
     if (GetTokenInformation(token,20,&elevated,@sizeOf(u32),&size)==0 or size != @sizeOf(u32) or elevated != 0)
         return error.Elevated;
 }
-fn privateDescriptor(token: H) !*anyopaque {
+fn privateDescriptor(token: H, directory: bool) !*anyopaque {
     var storage: [512]u8 align(@alignOf(TokenUser)) = undefined;
     var size: u32 = 0;
     if (GetTokenInformation(token,1,&storage,storage.len,&size)==0 or size < @sizeOf(TokenUser)) return error.Security;
@@ -141,16 +141,16 @@ fn privateDescriptor(token: H) !*anyopaque {
     const text = sid orelse return error.Security;
     defer _ = LocalFree(@ptrCast(text));
     var sddl: a.Text = .{};
-    sddl.add(w("D:P(A;OICI;FA;;;"));
+    sddl.add(if (directory) w("D:P(A;OICI;FA;;;") else w("D:P(A;;GA;;;"));
     sddl.add(std.mem.span(text));
-    sddl.add(w(")(A;OICI;FA;;;SY)"));
+    sddl.add(if (directory) w(")(A;OICI;FA;;;SY)") else w(")(A;;GA;;;SY)"));
     var descriptor: ?*anyopaque = null;
     if (ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.slice().ptr,1,&descriptor,null)==0)
         return error.Security;
     return descriptor orelse error.Security;
 }
 fn createPrivateRoot(parent: *const Path, token: H) !struct { path: Path, handle: H, info: FileInfo } {
-    const descriptor = try privateDescriptor(token);
+    const descriptor = try privateDescriptor(token,true);
     defer _ = LocalFree(descriptor);
     const attributes: SecurityAttributes = .{.descriptor=descriptor};
     var bytes: [16]u8 = undefined;
@@ -685,7 +685,7 @@ pub fn waitForUpdateGate() bool {
     return WaitForSingleObject(gate,60000)==0;
 }
 fn createGate(token: H) !H {
-    const descriptor = try privateDescriptor(token);
+    const descriptor = try privateDescriptor(token,false);
     defer _ = LocalFree(descriptor);
     const attributes: SecurityAttributes = .{.descriptor=descriptor};
     const gate = CreateEventW(&attributes,1,0,gate_name) orelse return error.ProcessBinding;
@@ -698,7 +698,7 @@ fn processStillAt(process: H,path: *const Path) bool {
     const actual = processPath(process) catch return false;
     return equalPath(actual.slice(),path.slice());
 }
-fn platform() protocol.Platform {
+fn nativePlatform() protocol.Platform {
     return switch (builtin.cpu.arch) { .x86_64=>.windows_x64,.aarch64=>.windows_arm64,else=>unreachable };
 }
 fn assetMatchesSnapshot(asset: protocol.Asset,file: FileSnapshot) bool {
@@ -728,7 +728,7 @@ pub fn startHelper(stage: *const Stage,current: protocol.Version) !void {
     defer if (!authorized) { _ = SetEvent(gate); };
     const old = try readBound(&stage.original,stage.original_info.volume,protocol.max_asset_bytes);
     defer old.deinit();
-    if (!sameFile(old.info,stage.original_info) or !protocol.validWindowsPayload(old.bytes,platform())) return error.FileIdentity;
+    if (!sameFile(old.info,stage.original_info) or !protocol.validWindowsPayload(old.bytes,nativePlatform())) return error.FileIdentity;
     const helper = try stage.root.child(w("helper.exe"));
     try writeExclusive(&helper,old.bytes,digest(old.bytes));
     defer if (!authorized) { _ = DeleteFileW(helper.slice().ptr); };
@@ -826,7 +826,7 @@ pub fn runHelper(input: [6]H,current: protocol.Version) bool {
     const backup=stage.root.child(w("backup.exe")) catch return false;
     const rejected=stage.root.child(w("rejected.exe")) catch return false;
     const next=snapshot(&candidate,original_info.volume) catch return false;
-    if (!assetMatchesSnapshot(verified.assets[@intFromEnum(platform())],next)) return false;
+    if (!assetMatchesSnapshot(verified.assets[@intFromEnum(nativePlatform())],next)) return false;
     if (WaitForSingleObject(handles[3],0)!=258 or WaitForSingleObject(handles[4],0)!=258 or
         WaitForSingleObject(handles[5],0)!=258) return false;
     defer _ = SetEvent(handles[5]);
@@ -837,7 +837,7 @@ pub fn runHelper(input: [6]H,current: protocol.Version) bool {
     defer if (!installed and may_recover and recoverOriginal(&stage.original,&backup,&rejected,old,next)) restartOriginal(&stage.original);
     const again=stage.reauthenticate(current) catch return false;
     if (!std.mem.eql(u16,&again.version,&verified.version) or !std.mem.eql(u8,&again.commit,&verified.commit) or
-        !assetMatchesSnapshot(again.assets[@intFromEnum(platform())],next)) return false;
+        !assetMatchesSnapshot(again.assets[@intFromEnum(nativePlatform())],next)) return false;
     unchangedFile(&stage.original,old) catch return false;
     unchangedFile(&candidate,next) catch return false;
     _ = CloseHandle(handles[1]);
@@ -859,10 +859,10 @@ fn verifiedInstalled(root: *const Path,original: *const Path,volume: u32,current
     defer signature.deinit();
     const verified=protocol.authenticatePinned(metadata.bytes,signature.bytes,.{0,0,0}) catch return false;
     if (!std.mem.eql(u16,&verified.version,&current)) return false;
-    const asset=verified.assets[@intFromEnum(platform())];
+    const asset=verified.assets[@intFromEnum(nativePlatform())];
     const installed=readBound(original,volume,asset.size) catch return false;
     defer installed.deinit();
-    return protocol.matchesAsset(installed.bytes,asset) and protocol.validWindowsPayload(installed.bytes,platform());
+    return protocol.matchesAsset(installed.bytes,asset) and protocol.validWindowsPayload(installed.bytes,nativePlatform());
 }
 pub fn validateReady(input: [4]H,current: protocol.Version) bool {
     const token=currentToken() catch return false;
@@ -912,6 +912,7 @@ pub fn acknowledgeReady(input: [4]H,current: protocol.Version) bool {
     return SetEvent(input[0])!=0;
 }
 test "internal updater handles and stage names are strictly bounded" {
+    @setEvalBranchQuota(10000);
     try std.testing.expect(parseHandle(w("0"))==null);
     try std.testing.expect(parseHandle(w("18446744073709551616"))==null);
     try std.testing.expect(parseHandle(w("1x"))==null);
