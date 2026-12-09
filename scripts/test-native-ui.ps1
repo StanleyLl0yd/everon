@@ -536,7 +536,7 @@ function Test-TimerLifecycle([string]$exe) {
             } else {
                 [DateTime]::UtcNow.AddMinutes(-1).ToFileTimeUtc()
             }
-            foreach ($value in @('VkKey','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications')) {
+            foreach ($value in @('VkKey','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','AutoUpdateCheck')) {
                 New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
             }
             New-ItemProperty $key -Name Hotkey -Value '0,0,0' -PropertyType String -Force | Out-Null
@@ -636,7 +636,7 @@ function Invoke-OwnedMenuItem($process, [IntPtr]$window, [string]$name) {
         $commands = @{
             'Enable'=40001; 'Disable'=40001; 'Settings'=40002; 'About'=40003; 'Exit'=40004
             '15 minutes'=40005; '30 minutes'=40006; '1 hour'=40007; '2 hours'=40008
-            'Until time...'=40009; 'Custom...'=40010
+            'Until time...'=40009; 'Custom...'=40010; 'Check for updates...'=40011
         }
         if (-not $commands.ContainsKey($name) -or
             -not [EveronRuntimeProbe]::PostMessageW($main,0x8001,[UIntPtr]$commands[$name],[IntPtr]0x1007b)) {
@@ -809,7 +809,7 @@ function Test-TrayHotkeyLifecycle([string]$exe) {
         if ($null -eq $hotkey) { throw 'No supported test hotkey available in runner session' }
         $result.hotkey = "$($hotkey.mod),$($hotkey.vk)"
         $result.checks.preflightAvailable = 'PASS'
-        foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled')) {
+        foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','AutoUpdateCheck','Enabled')) {
             New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
         }
         New-ItemProperty $key -Name TimerEndUtc -Value 0 -PropertyType QWord -Force | Out-Null
@@ -893,7 +893,7 @@ function Measure-Idle($process, [IntPtr]$window) {
 }
 function Measure-Runtime($exe) {
     $result = [ordered]@{status='FAIL'; cycles=40; idleSecondsPerState=30}
-    foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled')) {
+    foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','AutoUpdateCheck','Enabled')) {
         New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
     }
     New-ItemProperty $key -Name TimerEndUtc -Value 0 -PropertyType QWord -Force | Out-Null
@@ -993,7 +993,7 @@ try {
 
 pub var test_selection: u32 = 0;
 fn testMenuSelection(menu_handle: H, selected: u32) i32 {
-    if (selected < 40001 or selected > 40010) return 0;
+    if (selected < 40001 or selected > 40011) return 0;
     const count = GetMenuItemCount(menu_handle);
     if (count < 1 or count > 64) return 0;
     var index: i32 = 0;
@@ -1031,7 +1031,7 @@ fn testMenuSelection(menu_handle: H, selected: u32) i32 {
     }
 
     if (-not $hadKey) { New-Item -Path $key | Out-Null }
-    foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled')) {
+    foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','AutoUpdateCheck','Enabled')) {
         New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
     }
     New-ItemProperty $key -Name PeriodSec -Value 59 -PropertyType DWord -Force | Out-Null
@@ -1083,7 +1083,7 @@ fn testMenuSelection(menu_handle: H, selected: u32) i32 {
     }
     # Never remove the existing Tests subkey; only the disposable profile values.
     if (Test-Path $key) {
-        foreach ($name in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled','Hotkey','PeriodSec','Language','AllowDisplayOnBattery','TimerDuration','TimerUntilTime','TimerEndUtc')) {
+        foreach ($name in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','AutoUpdateCheck','Enabled','Hotkey','PeriodSec','Language','AllowDisplayOnBattery','TimerDuration','TimerUntilTime','TimerEndUtc')) {
             if ($name -in @((Get-Item $key).GetValueNames())) { Remove-ItemProperty $key -Name $name }
         }
         if (-not $hadKey -and @(Get-ChildItem $key).Count -eq 0) { Remove-Item $key }

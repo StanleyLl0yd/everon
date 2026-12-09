@@ -44,3 +44,10 @@
 "settings_display_battery" = "Bildschirm im Akkubetrieb eingeschaltet lassen";
 "timer_indefinite" = "Unbegrenzt";
 "input_permission" = "Tastatureingaben benötigen eine macOS-Berechtigung.";
+"menu_updates" = "Nach Updates suchen...";
+"settings_auto_update" = "Täglich nach Updates suchen";
+"update_current" = "Everon ist auf dem neuesten Stand.";
+"update_failed" = "Das Update konnte nicht geprüft oder verifiziert werden. Versuchen Sie es später erneut.";
+"update_available" = "Neue Version verfügbar: ";
+"update_open_release" = "Offizielle Release-Seite öffnen?";
+"update_release_page" = "Release-Seite";

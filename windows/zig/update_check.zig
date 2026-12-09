@@ -45,7 +45,7 @@ fn receive(host: a.Wide, path: a.Wide, buffer: []u8, allow_redirect: bool, json:
     if (WinHttpSetTimeouts(session, 5000, 10000, 10000, 10000) == 0) return error.Network;
     return receiveOnSession(session, host, path, buffer, allow_redirect, json, GetTickCount64());
 }
-fn receiveOnSession(session: H, host: a.Wide, path: a.Wide, buffer: []u8, allow_redirect: bool, json: bool, start: u64) !usize {
+fn receiveOnSession(session: H, host: a.Wide, path: a.Wide, buffer: []u8, allow_redirect: bool, json: bool, start: u64) error{Network,ResponseTooLarge}!usize {
     if (GetTickCount64() -| start > 30000) return error.Network;
     const connection = WinHttpConnect(session, host, 443, 0) orelse return error.Network;
     defer _ = WinHttpCloseHandle(connection);
@@ -55,7 +55,7 @@ fn receiveOnSession(session: H, host: a.Wide, path: a.Wide, buffer: []u8, allow_
     if (WinHttpSetOption(request, 88, &no_redirect, 4) == 0) return error.Network;
     const disable_auth_cookies: u32 = 0x00000005;
     if (WinHttpSetOption(request, 63, &disable_auth_cookies, 4) == 0) return error.Network;
-    const accept = if (json) w("Accept: application/vnd.github+json\r\n") else w("Accept: application/octet-stream\r\n");
+    const accept: a.Wide = if (json) w("Accept: application/vnd.github+json\r\n") else w("Accept: application/octet-stream\r\n");
     if (WinHttpSendRequest(request, accept, 0xffffffff, null, 0, 0, 0) == 0 or
         WinHttpReceiveResponse(request, null) == 0) return error.Network;
     var status: u32 = 0;

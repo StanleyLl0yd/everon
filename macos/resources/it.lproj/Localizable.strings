@@ -44,3 +44,10 @@
 "settings_display_battery" = "Mantieni lo schermo acceso a batteria";
 "timer_indefinite" = "Indefinitamente";
 "input_permission" = "L’invio di tasti richiede un’autorizzazione macOS.";
+"menu_updates" = "Cerca aggiornamenti...";
+"settings_auto_update" = "Cerca aggiornamenti ogni giorno";
+"update_current" = "Hai già l’ultima versione di Everon.";
+"update_failed" = "Impossibile controllare o verificare l’aggiornamento. Riprova più tardi.";
+"update_available" = "Nuova versione disponibile: ";
+"update_open_release" = "Aprire la pagina ufficiale della versione?";
+"update_release_page" = "Pagina della versione";
