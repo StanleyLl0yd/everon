@@ -34,6 +34,14 @@ fn read(name:a.Wide,limit:usize) ![]u8 {
     }
     return bytes;
 }
+pub fn recordError(err:anyerror) void {
+    const file=CreateFileW(w("fixture-error"),0x40000000,1,null,1,0x80,null);
+    if (file==null or file==invalid) return;
+    defer _=CloseHandle(file);
+    const message=@errorName(err);
+    var n:u32=0;
+    _=WriteFile(file,message.ptr,@intCast(message.len),&n,null);
+}
 fn recordPid() !void {
     const file=CreateFileW(w("fixture-started"),0x40000000,1,null,1,0x80,null);
     if (file==null or file==invalid) return error.FixtureWrite;

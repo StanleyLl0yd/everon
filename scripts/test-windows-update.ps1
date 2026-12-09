@@ -12,11 +12,83 @@ $runPath='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 if ((Test-Path $keyPath) -or ((Test-Path $runPath) -and 'Everon' -in @((Get-Item $runPath).GetValueNames()))) { throw 'Existing Everon settings or autostart' }
 Add-Type -TypeDefinition @'
 using System;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
 public static class EveronUpdateFixtureNative {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string name, string title);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint message, UIntPtr wp, IntPtr lp);
+    [StructLayout(LayoutKind.Sequential)] struct SidAttributes { public IntPtr Sid; public uint Attributes; }
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct Startup {
+        public uint Size; public string Reserved, Desktop, Title;
+        public uint X,Y,XSize,YSize,XCount,YCount,Fill,Flags;
+        public ushort Show,ReservedSize; public IntPtr ReservedBytes,Input,Output,Error;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct ProcessInfo {
+        public IntPtr Process,Thread; public uint Pid,Tid;
+    }
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
+    [DllImport("advapi32.dll",SetLastError=true)] static extern bool GetTokenInformation(IntPtr token,int info,out uint value,uint length,out uint returned);
+    [DllImport("advapi32.dll",SetLastError=true,EntryPoint="GetTokenInformation")] static extern bool GetLinkedToken(IntPtr token,int info,out IntPtr linked,uint length,out uint returned);
+    [DllImport("advapi32.dll",SetLastError=true)] static extern bool CreateRestrictedToken(IntPtr token,uint flags,uint disabled,ref SidAttributes sids,uint deleted,IntPtr privileges,uint restricted,IntPtr restrictions,out IntPtr result);
+    [DllImport("advapi32.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern bool CreateProcessAsUserW(IntPtr token,string app,StringBuilder cmd,IntPtr pa,IntPtr ta,bool inherit,uint flags,IntPtr environment,string directory,ref Startup startup,out ProcessInfo process);
+    [DllImport("advapi32.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern bool CreateProcessWithTokenW(IntPtr token,uint logon,string app,StringBuilder cmd,uint flags,IntPtr environment,string directory,ref Startup startup,out ProcessInfo process);
+    static bool IsLimited(IntPtr token,SecurityIdentifier user) {
+        uint elevated,returned;
+        if(!GetTokenInformation(token,20,out elevated,4,out returned)||returned!=4||elevated!=0) return false;
+        using(var identity=new WindowsIdentity(token)) {
+            return identity.User.Equals(user)&&!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+    }
+    // This launcher is only compiled by the disposable CI fixture. It never
+    // elevates, changes UAC policy, or relaxes the application's own token check.
+    public static uint LaunchLimited(string exe,string directory) {
+        IntPtr token=IntPtr.Zero,linked=IntPtr.Zero,limited=IntPtr.Zero;
+        try {
+            if(!OpenProcessToken(GetCurrentProcess(),0x000b,out token)) throw new Win32Exception();
+            SecurityIdentifier user;
+            using(var identity=new WindowsIdentity(token)) { user=identity.User; }
+            if(IsLimited(token,user)) {
+                using(var process=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) {
+                    UseShellExecute=false,WorkingDirectory=directory
+                })) return (uint)process.Id;
+            }
+            uint returned;
+            if(GetLinkedToken(token,19,out linked,(uint)IntPtr.Size,out returned)&&linked!=IntPtr.Zero&&IsLimited(linked,user)) {
+                limited=linked; linked=IntPtr.Zero;
+            } else {
+                // Use a restricted primary token derived from the same user;
+                // the Administrators SID is deny-only and privileges removed.
+                var admins=new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid,null);
+                byte[] bytes=new byte[admins.BinaryLength]; admins.GetBinaryForm(bytes,0);
+                var pin=GCHandle.Alloc(bytes,GCHandleType.Pinned);
+                try {
+                    var sid=new SidAttributes { Sid=pin.AddrOfPinnedObject() };
+                    if(!CreateRestrictedToken(token,1,1,ref sid,0,IntPtr.Zero,0,IntPtr.Zero,out limited)) throw new Win32Exception();
+                } finally { pin.Free(); }
+            }
+            if(limited==IntPtr.Zero||!IsLimited(limited,user)) throw new InvalidOperationException("No non-elevated same-user token; refusing to bypass updater guard");
+            var startup=new Startup { Size=(uint)Marshal.SizeOf<Startup>(), Desktop=@"winsta0\default" };
+            var command=new StringBuilder("\""+exe+"\"");
+            ProcessInfo child;
+            if(!CreateProcessAsUserW(limited,exe,command,IntPtr.Zero,IntPtr.Zero,false,0,IntPtr.Zero,directory,ref startup,out child)) {
+                var firstError=Marshal.GetLastWin32Error();
+                command=new StringBuilder("\""+exe+"\"");
+                if(!CreateProcessWithTokenW(limited,0,exe,command,0,IntPtr.Zero,directory,ref startup,out child))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(),"Limited launch failed; CreateProcessAsUser error "+firstError);
+            }
+            CloseHandle(child.Thread); CloseHandle(child.Process);
+            return child.Pid;
+        } finally {
+            if(limited!=IntPtr.Zero) CloseHandle(limited);
+            if(linked!=IntPtr.Zero) CloseHandle(linked);
+            if(token!=IntPtr.Zero) CloseHandle(token);
+        }
+    }
 }
 '@
 if ([EveronUpdateFixtureNative]::FindWindowW('EveronMainWindow',$null) -ne [IntPtr]::Zero -or (Get-Process Everon -ErrorAction SilentlyContinue)) { throw 'Existing Everon process' }
@@ -87,18 +159,10 @@ function Seed-State {
     $deadline
 }
 function Launch-Fixture([string]$exe,[string]$directory) {
-    $principal=[Security.Principal.WindowsPrincipal]::new($identity)
-    if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        Start-Process -FilePath $exe -WorkingDirectory $directory | Out-Null
-        return
-    }
-    # The unchanged updater rejects elevation. Ask the desktop Explorer to launch normally.
-    $shell=New-Object -ComObject Shell.Application
-    $windows=$shell.Windows()
-    $location=0; $locationRoot=0; $hwnd=0
-    $desktop=$windows.FindWindowSW([ref]$location,[ref]$locationRoot,8,[ref]$hwnd,1)
-    if (!$desktop) { throw 'Cannot obtain desktop Explorer; no elevation bypass' }
-    $desktop.Document.Application.ShellExecute($exe,'',$directory,'open',1)
+    $pidStarted=[EveronUpdateFixtureNative]::LaunchLimited($exe,$directory)
+    if ($pidStarted -eq 0) { throw 'Limited fixture launch did not return a process' }
+    Write-Host "Launched non-elevated fixture PID $pidStarted"
+    $pidStarted
 }
 function Test-Update([string]$name,[string]$old,[string]$next,[string]$tag,[bool]$rollback) {
     $directory=Join-Path $root $name
@@ -123,11 +187,13 @@ function Test-Update([string]$name,[string]$old,[string]$next,[string]$tag,[bool
     New-Item -ItemType File -Path (Join-Path $directory 'fixture-request') | Out-Null
     $timerEnd=Seed-State
     try {
-        Launch-Fixture $original $directory
+        $launchedPid=Launch-Fixture $original $directory
         $until=[DateTime]::UtcNow.AddSeconds(110)
         $expected=if ($rollback) {$oldHash} else {$nextHash}
         $initialPid=0; $passed=$false
         do {
+            $failurePath=Join-Path $directory 'fixture-error'
+            if (Test-Path -LiteralPath $failurePath) { throw ('Fixture failed: '+[IO.File]::ReadAllText($failurePath)) }
             $pidPath=Join-Path $directory 'fixture-started'
             if ($initialPid -eq 0 -and (Test-Path $pidPath)) {
                 try { $data=[IO.File]::ReadAllBytes($pidPath); if ($data.Length -eq 4) {$initialPid=[BitConverter]::ToUInt32($data,0)} } catch {}
@@ -145,7 +211,12 @@ function Test-Update([string]$name,[string]$old,[string]$next,[string]$tag,[bool
             }
             Start-Sleep -Milliseconds 250
         } while ([DateTime]::UtcNow -lt $until)
-        if (!$passed) { throw "Real update/rollback did not reach expected initialized state: $name" }
+        if (!$passed) {
+            Write-Host "Fixture diagnostic: launch PID=$launchedPid; recorded PID=$initialPid; window PID=$windowPid; remaining processes=$($active.Id -join ','); stages=$($stages.Count)"
+            Get-ChildItem -LiteralPath $directory -Force -Recurse | Select-Object Name,Length | Format-Table | Out-Host
+            if (Test-Path $original) { Write-Host "Current hash: $((Get-FileHash $original -Algorithm SHA256).Hash.ToLowerInvariant()); expected $expected" }
+            throw "Real update/rollback did not reach expected initialized state: $name"
+        }
         $state=Get-ItemProperty -LiteralPath $keyPath
         if ($state.Enabled -ne 1 -or $state.TimerEndUtc -ne $timerEnd -or $state.AutoUpdateCheck -ne 0 -or $state.Language -cne 'en') { throw 'Settings or active timer changed' }
         if ($rollback) {
@@ -191,7 +262,7 @@ try {
     $tag="$($match.Groups[1].Value).$($match.Groups[2].Value).$($patch+1)"
     Copy-Item -LiteralPath (Join-Path $repo 'windows/tests/update-fixture.zig') -Destination (Join-Path $source 'windows/zig/update-fixture.zig')
     $oldMain=Replace-Once $main 'const install = @import("update_stage.zig");' ('const install = @import("update_stage.zig");'+[char]10+'const fixture = @import("update-fixture.zig");')
-    $oldMain=Replace-Once $oldMain '    var message: Msg = undefined;' ('    if (fixture.run(current,&app.settings) catch return 78) return 0;'+[char]10+'    var message: Msg = undefined;')
+    $oldMain=Replace-Once $oldMain '    var message: Msg = undefined;' ('    if (fixture.run(current,&app.settings) catch |err| { fixture.recordError(err); return 78; }) return 0;'+[char]10+'    var message: Msg = undefined;')
     Write-Text $mainPath $oldMain
     $old=Build-Fixture 'old'
     Write-Text $localPath (Replace-Once $local $match.Value ('pub const version = "'+$tag+'";'))
