@@ -92,3 +92,18 @@ NSDictionary<NSString *, id> *EveronAuthenticateUpdateManifest(NSData *data, NSD
     if (!manifest || !newer(manifest[@"version"], currentVersion)) return nil;
     return manifest;
 }
+
+NSString *EveronParseLatestRelease(NSData *data) {
+    if (data.length == 0 || data.length > 512 * 1024) return nil;
+    id raw = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![raw isKindOfClass:NSDictionary.class]) return nil;
+    NSDictionary *release = raw;
+    id draft = release[@"draft"], prerelease = release[@"prerelease"], tag = release[@"tag_name"];
+    if (![draft isKindOfClass:NSNumber.class] || ![prerelease isKindOfClass:NSNumber.class] ||
+        CFGetTypeID((__bridge CFTypeRef)draft) != CFBooleanGetTypeID() ||
+        CFGetTypeID((__bridge CFTypeRef)prerelease) != CFBooleanGetTypeID() ||
+        [draft boolValue] || [prerelease boolValue] || ![tag isKindOfClass:NSString.class] ||
+        ![tag hasPrefix:@"v"]) return nil;
+    NSString *version = [tag substringFromIndex:1];
+    return versionParts(version) ? version : nil;
+}

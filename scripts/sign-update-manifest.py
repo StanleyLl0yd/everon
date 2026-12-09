@@ -46,11 +46,17 @@ def manifest_bytes(tag, commit, paths):
         size = path.stat().st_size
         if not 0 < size <= MAX_ASSET:
             raise ValueError(f"Invalid {platform} asset size")
+        digest = hashlib.sha256()
+        count = 0
         with path.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            if stream.tell() != size:
-                raise ValueError("Artifact size changed during hashing")
-        lines.append(f"{platform}={size}:{digest}")
+            while chunk := stream.read(65536):
+                count += len(chunk)
+                if count > size:
+                    raise ValueError("Artifact grew during hashing")
+                digest.update(chunk)
+        if count != size:
+            raise ValueError("Artifact size changed during hashing")
+        lines.append(f"{platform}={size}:{digest.hexdigest()}")
     return ("\n".join(lines) + "\n").encode("ascii")
 
 

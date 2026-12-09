@@ -8,4 +8,5 @@ test {
     _ = @import("tray.zig");
     _ = @import("main.zig");
     _ = @import("update_manifest.zig");
+    _ = @import("update_check.zig");
 }

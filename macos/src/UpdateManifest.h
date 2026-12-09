@@ -7,4 +7,6 @@ FOUNDATION_EXPORT NSDictionary<NSString *, id> * _Nullable EveronParseUpdateMani
 FOUNDATION_EXPORT BOOL EveronVerifyUpdateSignature(NSData *data, NSData *signature, NSData *modulus);
 FOUNDATION_EXPORT NSDictionary<NSString *, id> * _Nullable EveronAuthenticateUpdateManifest(NSData *data, NSData *signature, NSData *modulus, NSString *currentVersion);
 
+FOUNDATION_EXPORT NSString * _Nullable EveronParseLatestRelease(NSData *data);
+
 NS_ASSUME_NONNULL_END

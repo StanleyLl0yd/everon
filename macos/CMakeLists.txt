@@ -20,6 +20,8 @@ add_executable(Everon MACOSX_BUNDLE
     src/HotkeyManager.m
     src/Localization.m
     src/RuntimePolicy.m
+    src/UpdateManifest.m
+    src/UpdateCheck.m
 )
 
 target_include_directories(Everon PRIVATE src)
@@ -36,6 +38,7 @@ target_link_libraries(Everon PRIVATE
     "-framework UserNotifications"
     "-framework CoreGraphics"
     "-framework Carbon"
+    "-framework Security"
 )
 
 set_target_properties(Everon PROPERTIES
@@ -63,7 +66,7 @@ target_link_libraries(EveronStateTests PRIVATE "-framework Foundation" "-framewo
 add_test(NAME NativeState COMMAND EveronStateTests)
 
 
-add_executable(EveronUpdateTests tests/UpdateTests.m src/UpdateManifest.m)
+add_executable(EveronUpdateTests tests/UpdateTests.m src/UpdateManifest.m src/UpdateCheck.m)
 target_include_directories(EveronUpdateTests PRIVATE src)
 target_compile_options(EveronUpdateTests PRIVATE -Wall -Wextra -Wpedantic -Werror -fobjc-arc)
 target_link_libraries(EveronUpdateTests PRIVATE "-framework Foundation" "-framework Security")
