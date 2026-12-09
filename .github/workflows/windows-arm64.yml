@@ -1,0 +1,72 @@
+name: Windows ARM64
+on:
+  workflow_call:
+    outputs:
+      exe_sha256:
+        description: SHA-256 of verified ARM64 release executable
+        value: ${{ jobs.build.outputs.exe_sha256 }}
+      shell_registration:
+        description: Native registration or documented hosted Shell exception
+        value: ${{ jobs.build.outputs.shell_registration }}
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Windows ARM64 native
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    outputs:
+      exe_sha256: ${{ steps.hash.outputs.exe_sha256 }}
+      shell_registration: ${{ steps.hash.outputs.shell_registration }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned native Zig
+        shell: pwsh
+        run: ./scripts/install-zig.ps1 -Architecture arm64
+      - name: Compile and run native tests
+        shell: pwsh
+        run: ./scripts/build.ps1 -Architecture arm64
+      - name: Verify native PE and artwork
+        shell: pwsh
+        run: ./scripts/verify-pe.ps1 -Architecture arm64
+      - name: Test native UI and lifecycle
+        shell: pwsh
+        run: ./scripts/test-native-ui.ps1 -MeasureRuntime -AllowArm64ShellLimitation
+      - name: Prepare verified ARM64 payload
+        id: hash
+        shell: pwsh
+        run: |
+          $report = Get-Content build/evidence/runtime-summary.json -Raw | ConvertFrom-Json
+          $hash = (Get-FileHash "build/Release/Everon.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($report.sha256 -cne $hash) { throw 'ARM64 release executable hash mismatch' }
+          if ($report.status -eq 'PASS') {
+            if ($report.shellRegistration -cne 'NATIVE' -or $report.menuActivation -cne 'NATIVE_MSAA' -or $report.testedExeSha256 -cne $hash) { throw 'Native evidence mismatch' }
+          } elseif ($report.status -eq 'PASS_WITH_SHELL_LIMITATION') {
+            if ($report.shellRegistration -cne 'SKIPPED_KNOWN_RUNNER_LIMITATION' -or
+                $report.menuActivation -cne 'TEST_NATIVE_MENU_SELECTION' -or
+                $report.shellReference -cne 'Reference NIM_ADD failed: -2147467259; cbSize=976' -or
+                $report.testedExeSha256 -cnotmatch '^[0-9a-f]{64}$' -or $report.testedExeSha256 -ceq $hash) { throw 'Invalid exception evidence' }
+          } else { throw 'ARM64 lifecycle checks failed' }
+          Move-Item -LiteralPath 'build/Release/Everon.exe' -Destination 'build/Release/Everon-arm64.exe'
+          "$hash  Everon-arm64.exe" | Set-Content "build/Release/Everon-arm64.exe.sha256" -Encoding ascii
+          "exe_sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "shell_registration=$($report.shellRegistration)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Upload ARM64 candidate
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Everon-arm64
+          path: |
+            build/Release/Everon-arm64.exe
+            build/Release/Everon-arm64.exe.sha256
+          if-no-files-found: error
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Everon-arm64-evidence
+          path: build/evidence/
+          if-no-files-found: warn

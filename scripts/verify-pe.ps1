@@ -1,6 +1,7 @@
 param(
     [string]$Executable = 'build/Release/Everon.exe',
-    [string]$EvidenceDir = 'build/evidence'
+    [string]$EvidenceDir = 'build/evidence',
+    [ValidateSet('x64','arm64')][string]$Architecture = 'x64'
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -8,10 +9,19 @@ New-Item -ItemType Directory -Force $EvidenceDir | Out-Null
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if ($LASTEXITCODE -ne 0 -or -not $vs) { throw 'MSVC tools not found' }
-$dumpbin = Get-ChildItem (Join-Path $vs 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe') |
+$toolArch = if ($Architecture -eq 'arm64') {'arm64'} else {'x64'}
+$dumpbin = Get-ChildItem (Join-Path $vs "VC/Tools/MSVC/*/bin/Host$toolArch/$toolArch/dumpbin.exe") -ErrorAction SilentlyContinue |
     Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-$mt = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin/*/x64/mt.exe') |
+$mt = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} "Windows Kits/10/bin/*/$toolArch/mt.exe") -ErrorAction SilentlyContinue |
     Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+if (-not $dumpbin -and $Architecture -eq 'arm64') {
+    $dumpbin = Get-ChildItem (Join-Path $vs 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe') -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
+if (-not $mt -and $Architecture -eq 'arm64') {
+    $mt = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin/*/x64/mt.exe') -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
 if (-not $dumpbin -or -not $mt) { throw 'PE inspection tools not found' }
 Add-Type -TypeDefinition @'
 using System;
@@ -344,8 +354,9 @@ $row = [ordered]@{
     perMonitorV2 = ($dpi -and $dpi.InnerText -eq 'PerMonitorV2')
     commonControlsV6 = ($controls -and $controls.version -eq '6.0.0.0')
 }
-if (-not $relocations.valid) { $failures += 'Missing or invalid x64 base relocations' }
-if ($machine -ne 0x8664 -or -not $row.pe32plus -or -not $row.windowsGui -or
+$expectedMachine = if ($Architecture -eq 'arm64') {0xaa64} else {0x8664}
+if (-not $relocations.valid) { $failures += 'Missing or invalid 64-bit base relocations' }
+if ($machine -ne $expectedMachine -or -not $row.pe32plus -or -not $row.windowsGui -or
     -not $row.highEntropyVA -or -not $row.dynamicBase -or -not $row.nxCompat) {
     $failures += 'Required PE architecture/subsystem/mitigation flags missing'
 }

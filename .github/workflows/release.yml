@@ -209,9 +209,16 @@ jobs:
     permissions:
       contents: read
 
+  arm64:
+    name: Build ARM64 release
+    needs: build
+    uses: ./.github/workflows/windows-arm64.yml
+    permissions:
+      contents: read
+
   publish:
     name: Publish release
-    needs: [build, macos]
+    needs: [build, macos, arm64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -221,6 +228,8 @@ jobs:
       TARGET_SHA: ${{ needs.build.outputs.target_sha }}
       EXE_SHA256: ${{ needs.build.outputs.exe_sha256 }}
       MACOS_SHA256: ${{ needs.macos.outputs.zip_sha256 }}
+      ARM64_SHA256: ${{ needs.arm64.outputs.exe_sha256 }}
+      ARM64_SHELL: ${{ needs.arm64.outputs.shell_registration }}
 
     steps:
       - name: Download release payload
@@ -234,6 +243,21 @@ jobs:
         with:
           name: Everon-macOS-universal
           path: release/macos
+
+      - name: Download ARM64 payload
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: Everon-arm64
+          path: release/arm64
+
+      - name: Verify ARM64 payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release/arm64
+          sha256sum --check Everon-arm64.exe.sha256
+          [[ "$(sha256sum Everon-arm64.exe | cut -d' ' -f1)" == "$ARM64_SHA256" ]]
+          [[ "$ARM64_SHELL" == NATIVE || "$ARM64_SHELL" == SKIPPED_KNOWN_RUNNER_LIMITATION ]]
 
       - name: Verify macOS payload
         shell: bash
@@ -284,6 +308,8 @@ jobs:
             "release/build/Release/LICENSES.txt" \
             "release/macos/Everon-macOS-universal.zip" \
             "release/macos/Everon-macOS-universal.zip.sha256" \
+            "release/arm64/Everon-arm64.exe" \
+            "release/arm64/Everon-arm64.exe.sha256" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "Everon $TAG" \
@@ -310,3 +336,6 @@ jobs:
           mac_digest=$(jq -r '.assets[] | select(.name == "Everon-macOS-universal.zip") | .digest // empty' <<<"$release_json")
           [[ "$mac_digest" == "sha256:$MACOS_SHA256" ]]
           [[ "$(jq '[.assets[] | select(.name == "Everon-macOS-universal.zip.sha256")] | length' <<<"$release_json")" == "1" ]]
+          arm_digest=$(jq -r '.assets[] | select(.name == "Everon-arm64.exe") | .digest // empty' <<<"$release_json")
+          [[ "$arm_digest" == "sha256:$ARM64_SHA256" ]]
+          [[ "$(jq '[.assets[] | select(.name == "Everon-arm64.exe.sha256")] | length' <<<"$release_json")" == "1" ]]
