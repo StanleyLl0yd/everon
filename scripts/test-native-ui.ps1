@@ -201,6 +201,26 @@ public static class EveronRuntimeProbe {
         var info = new GuiThreadInfo { Size=(uint)Marshal.SizeOf(typeof(GuiThreadInfo)) };
         return GetGUIThreadInfo(thread,ref info) && info.MenuOwner == owner && (info.Flags & 0x14) != 0;
     }
+    [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
+    [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr window, ref Point point);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+
+    private static bool ClickAccessibleMenuItem(IntPtr owner, IntPtr popup, int pid, uint thread, Accessible item, object id) {
+        int x,y,width,height;
+        if (item.accLocation(out x,out y,out width,out height,id) != 0 || width <= 0 || height <= 0) return false;
+        var point = new Point { X=x+width/2, Y=y+height/2 };
+        if (!OwnMenu(owner,pid,thread) || !OwnWindow(popup,pid) || !IsWindowVisible(popup) ||
+            WindowFromPoint(point) != popup || !ScreenToClient(popup,ref point)) return false;
+        Rect bounds;
+        if (!GetClientRect(popup,out bounds) || point.X < 0 || point.Y < 0 ||
+            point.X >= bounds.Right || point.Y >= bounds.Bottom || point.X > 32767 || point.Y > 32767) return false;
+        var lp = new IntPtr((point.Y << 16) | point.X);
+        // Post only to the independently verified owned popup, never the global input queue.
+        return PostMessageW(popup,0x200,UIntPtr.Zero,lp) &&
+            PostMessageW(popup,0x201,(UIntPtr)1,lp) &&
+            PostMessageW(popup,0x202,UIntPtr.Zero,lp);
+    }
     public static string MenuProbeDiagnostic { get; private set; }
     public static bool InvokeMenuItem(IntPtr owner, int pid, string expectedName) {
         MenuProbeDiagnostic = "Owned GUI thread not in menu mode";
@@ -244,6 +264,10 @@ public static class EveronRuntimeProbe {
                         if (!OwnMenu(owner,pid,thread) || !OwnWindow(popup,pid) || !IsWindowVisible(popup))
                             throw new InvalidOperationException("Menu ownership changed before action");
                         hr = item.accDoDefaultAction(id);
+                        if (hr == unchecked((int)0x80020003) && RuntimeInformation.ProcessArchitecture == Architecture.Arm64) {
+                            if (ClickAccessibleMenuItem(owner,popup,pid,thread,item,id)) return true;
+                            throw new InvalidOperationException("MSAA default action unavailable; owned popup click could not be delivered: " + name);
+                        }
                         if (hr != 0) throw new InvalidOperationException(String.Format("MSAA menu action failed: 0x{0:X8}",hr));
                         return true;
                     } finally {
