@@ -1019,7 +1019,7 @@ fn testMenuSelection(menu_handle: H, selected: u32) i32 {
             $main = $main.Replace($anchor,'tr.test_selection = @truncate(wp); ' + $anchor)
             [IO.File]::WriteAllText($mainSource,$main)
             $exe = Join-Path $testRoot 'Everon.exe'
-            $flags = @('-target','aarch64-windows.win10','-O','ReleaseSafe','-lkernel32','-luser32','-ladvapi32','-lshell32','-lgdi32','-lcomctl32')
+            $flags = @('-target','aarch64-windows.win10','-O','ReleaseSafe','-lkernel32','-luser32','-ladvapi32','-lshell32','-lgdi32','-lcomctl32','-lbcrypt','-lwinhttp')
             & zig build-exe (Join-Path $testRoot 'zig/main.zig') src/app.rc src/app.manifest @flags -fstrip --subsystem windows "-femit-bin=$exe"
             if ($LASTEXITCODE -ne 0) { throw 'Disposable Shell-boundary test build failed' }
             if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -eq $releaseHash) { throw 'Test executable must differ from release' }

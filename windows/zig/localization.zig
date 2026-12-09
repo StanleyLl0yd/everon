@@ -85,7 +85,7 @@ const names = [_][:0]const u16{ w("English"), w("Русский"), w("Français"
 const codes = [_][:0]const u16{ w("en"), w("ru"), w("fr"), w("de"), w("it"), w("es") };
 const strings = blk: {
     @setEvalBranchQuota(1000000);
-    break :blk [71][6][:0]const u16{
+    break :blk [@typeInfo(StringID).@"enum".fields.len][@typeInfo(Language).@"enum".fields.len][:0]const u16{
     .{ w("Enable"), w("Включить"), w("Activer"), w("Aktivieren"), w("Attiva"), w("Activar") },
     .{ w("Disable"), w("Отключить"), w("Désactiver"), w("Deaktivieren"), w("Disattiva"), w("Desactivar") },
     .{ w("Settings"), w("Настройки"), w("Paramètres"), w("Einstellungen"), w("Impostazioni"), w("Configuración") },

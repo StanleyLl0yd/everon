@@ -18,7 +18,7 @@ jobs:
   build:
     name: Windows x64 Release
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
       - name: Checkout
@@ -51,6 +51,10 @@ jobs:
       - name: Test native UI and lifecycle
         shell: pwsh
         run: ./scripts/test-native-ui.ps1 -MeasureRuntime
+
+      - name: Test real signed update and rollback (disposable builds)
+        shell: pwsh
+        run: ./scripts/test-windows-update.ps1
 
       - name: Generate SHA-256
         shell: pwsh

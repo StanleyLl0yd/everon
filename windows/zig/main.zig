@@ -117,6 +117,7 @@ fn appendVersion(text: *a.Text, version: manifest.Version) void {
     }
 }
 // commctrl.h declares these two structures with one-byte packing.
+const TaskDialogCallback = *const fn(H,u32,usize,isize,isize) callconv(.c) i32;
 const TaskDialogButton = extern struct { id: i32 align(1), text: a.Wide align(1) };
 const TaskDialog = extern struct {
     size: u32 align(1) = @sizeOf(TaskDialog), parent: H align(1), instance: H align(1) = null,
@@ -126,7 +127,7 @@ const TaskDialog = extern struct {
     radio_count: u32 align(1) = 0, radios: ?[*]const TaskDialogButton align(1) = null, default_radio: i32 align(1) = 0,
     verification: ?a.Wide align(1) = null, expanded: ?a.Wide align(1) = null, expanded_control: ?a.Wide align(1) = null, collapsed_control: ?a.Wide align(1) = null,
     footer_icon: H align(1) = null, footer: ?a.Wide align(1) = null,
-    callback: ?*const fn(H,u32,usize,isize,isize) callconv(.c) i32 align(1) = null,
+    callback: ?TaskDialogCallback align(1) = null,
     data: isize align(1) = 0, width: u32 align(1) = 0,
 };
 extern "comctl32" fn TaskDialogIndirect(*const TaskDialog,?*i32,?*i32,?*i32) callconv(.c) i32;

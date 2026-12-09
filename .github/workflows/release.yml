@@ -21,7 +21,7 @@ jobs:
     runs-on: windows-2025
     permissions:
       contents: read
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       SIGN_RELEASE: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 != '' }}
     outputs:
@@ -127,6 +127,10 @@ jobs:
       - name: Test native UI and lifecycle
         shell: pwsh
         run: ./scripts/test-native-ui.ps1
+
+      - name: Test real signed update and rollback (disposable builds)
+        shell: pwsh
+        run: ./scripts/test-windows-update.ps1
 
       - name: Sign executable
         if: env.SIGN_RELEASE == 'true'
