@@ -1,6 +1,7 @@
 param(
     [string]$Executable = 'build/Release/Everon.exe',
-    [string]$EvidenceDir = 'build/evidence'
+    [string]$EvidenceDir = 'build/evidence',
+    [switch]$MeasureRuntime
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $EvidenceDir | Out-Null
@@ -257,6 +258,8 @@ public static class EveronRuntimeProbe {
         var dialog = OwnedDialog(window,pid,false);
         return Ping(dialog,pid) && OwnWindow(GetDlgItem(dialog,control),pid) ? dialog : IntPtr.Zero;
     }
+    [DllImport("user32.dll")] private static extern uint GetGuiResources(IntPtr process, uint flags);
+    public static uint GuiObjects(IntPtr process, uint kind) { return GetGuiResources(process,kind); }
     public static int TrayResult(IntPtr window) {
         var id = new Identifier { Size=(uint)Marshal.SizeOf(typeof(Identifier)), Window=window, Id=1,
             Guid=Guid.Empty };
@@ -781,6 +784,97 @@ function Test-TrayHotkeyLifecycle([string]$exe) {
     return $result
 }
 
+# Measure only a dedicated, disposable process with synthetic input disabled.
+function Get-RuntimeSample($process) {
+    $process.Refresh()
+    if ($process.HasExited) { throw 'Everon exited during runtime measurement' }
+    [ordered]@{
+        cpuMs = $process.TotalProcessorTime.TotalMilliseconds
+        workingSetBytes = $process.WorkingSet64
+        privateBytes = $process.PrivateMemorySize64
+        handles = $process.HandleCount
+        threads = $process.Threads.Count
+        gdi = [EveronRuntimeProbe]::GuiObjects($process.Handle,0)
+        user = [EveronRuntimeProbe]::GuiObjects($process.Handle,1)
+    }
+}
+function Measure-Idle($process, [IntPtr]$window) {
+    Wait-Responsive $process $window
+    $before = Get-RuntimeSample $process
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Start-Sleep -Seconds 30
+    $after = Get-RuntimeSample $process
+    $clock.Stop()
+    Wait-Responsive $process $window
+    [ordered]@{
+        elapsedMs = $clock.Elapsed.TotalMilliseconds
+        oneCoreCpuPercent = [Math]::Round(100 * ($after.cpuMs - $before.cpuMs) / $clock.Elapsed.TotalMilliseconds,4)
+        before = $before
+        after = $after
+    }
+}
+function Measure-Runtime($exe) {
+    $result = [ordered]@{status='FAIL'; cycles=40; idleSecondsPerState=30}
+    foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled')) {
+        New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
+    }
+    New-ItemProperty $key -Name TimerEndUtc -Value 0 -PropertyType QWord -Force | Out-Null
+    New-ItemProperty $key -Name Hotkey -Value '0,0,0' -PropertyType String -Force | Out-Null
+    New-ItemProperty $key -Name Language -Value 'en' -PropertyType String -Force | Out-Null
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo.FileName = $exe
+    $process.StartInfo.WorkingDirectory = Split-Path $exe
+    $process.StartInfo.UseShellExecute = $false
+    $started = $false
+    try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $started = $process.Start()
+        if (-not $started) { throw 'Runtime measurement process start failed' }
+        $window = Wait-OwnedMain $process
+        if ([EveronRuntimeProbe]::TrayResult($window) -ne 0) { throw 'Runtime measurement tray unavailable' }
+        $clock.Stop()
+        $result.startupToTrayMs = $clock.Elapsed.TotalMilliseconds
+        $result.disabled = Measure-Idle $process $window
+        Open-OwnedTrayMenu $process $window
+        Invoke-OwnedMenuItem $process $window 'Enable'
+        Wait-EnabledState $process 1
+        $result.enabled = Measure-Idle $process $window
+        $taskbarCreated = [EveronRuntimeProbe]::RegisterWindowMessageW('TaskbarCreated')
+        if ($taskbarCreated -eq 0) { throw 'TaskbarCreated registration failed' }
+        # Warm the native dialog and shell resources before taking the stability baseline.
+        for ($i=0; $i -lt 45; $i++) {
+            if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
+                -not [EveronRuntimeProbe]::PostMessageW($window,$taskbarCreated,[UIntPtr]::Zero,[IntPtr]::Zero)) {
+                throw 'Cannot deliver TaskbarCreated to owned window'
+            }
+            Wait-Responsive $process $window
+            if ([EveronRuntimeProbe]::TrayResult($window) -ne 0) { throw 'Tray recreation failed' }
+            $dialog = Open-OwnedSettings $process $window
+            Close-OwnedSettings $process $window $dialog $false
+            if ($i -eq 4) { $result.warm = Get-RuntimeSample $process }
+        }
+        $result.final = Get-RuntimeSample $process
+        $result.delta = [ordered]@{}
+        foreach ($name in @('handles','gdi','user','threads','privateBytes','workingSetBytes')) {
+            $result.delta[$name] = $result.final[$name] - $result.warm[$name]
+        }
+        # A persistent accumulation comparable to the number of cycles indicates a real leak.
+        if ($result.delta.gdi -ge 20 -or $result.delta.user -ge 20 -or $result.delta.handles -ge 40 -or $result.delta.threads -ge 20) {
+            throw 'Sustained native resource growth after tray/dialog cycles'
+        }
+        if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
+            -not [EveronRuntimeProbe]::PostMessageW($window,0x10,[UIntPtr]::Zero,[IntPtr]::Zero)) {
+            throw 'Cannot close runtime measurement process'
+        }
+        if (-not $process.WaitForExit(5000) -or $process.ExitCode -ne 0) { throw 'Runtime measurement graceful exit failed' }
+        $result.status = 'PASS'
+    } finally {
+        if ($started -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        $process.Dispose()
+        $result | ConvertTo-Json -Depth 6 | Tee-Object -FilePath (Join-Path $EvidenceDir 'runtime-baseline.json') | Write-Host
+    }
+}
+
 $settingsChecks = $null
 $timerRows = @()
 $trayHotkey = $null
@@ -831,6 +925,7 @@ try {
         Remove-Item -LiteralPath $portableDir -Recurse -Force
     }
     if ($trayHotkey.status -ne 'PASS') { throw 'Native tray/hotkey lifecycle failed' }
+    if ($MeasureRuntime) { Measure-Runtime $exe }
     $completed = $true
 } finally {
     # The preflight rejects an existing Everon Run value, so remove only our disposable test entry.

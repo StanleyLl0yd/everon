@@ -50,7 +50,7 @@ jobs:
 
       - name: Test native UI and lifecycle
         shell: pwsh
-        run: ./scripts/test-native-ui.ps1
+        run: ./scripts/test-native-ui.ps1 -MeasureRuntime
 
       - name: Generate SHA-256
         shell: pwsh
