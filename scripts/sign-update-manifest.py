@@ -95,6 +95,33 @@ def sign_and_verify(manifest, key, modulus):
         return signed
 
 
+def verify_signature(manifest, signature, modulus):
+    if len(signature) != 384:
+        raise ValueError("Unexpected signature size")
+    expected = public_der(modulus)
+    with tempfile.TemporaryDirectory(prefix="everon-verify-") as directory:
+        root = Path(directory)
+        message = root / "manifest.txt"
+        signed = root / "manifest.sig"
+        public = root / "public.pem"
+        message.write_bytes(manifest)
+        signed.write_bytes(signature)
+        public.write_bytes(openssl(["rsa", "-RSAPublicKey_in", "-inform", "DER", "-pubout"], expected))
+        openssl(["dgst", "-sha256", "-verify", str(public), "-signature", str(signed), str(message)])
+
+
+def verify_release_metadata(output, expected, modulus):
+    manifest_path = output / "everon-update-v1.txt"
+    signature_path = output / "everon-update-v1.sig"
+    if (manifest_path.is_symlink() or signature_path.is_symlink() or
+            manifest_path.stat().st_size != len(expected) or signature_path.stat().st_size != 384):
+        raise ValueError("Unexpected update metadata files")
+    actual = manifest_path.read_bytes()
+    if actual != expected:
+        raise ValueError("Signed manifest does not describe the exact release artifacts")
+    verify_signature(actual, signature_path.read_bytes(), modulus)
+
+
 def self_test():
     with tempfile.TemporaryDirectory(prefix="everon-update-test-") as directory:
         root = Path(directory)
@@ -112,6 +139,13 @@ def self_test():
         modulus = der[len(DER_PREFIX):-len(DER_EXPONENT)].hex()
         signature = sign_and_verify(message, key, modulus)
         assert len(signature) == 384
+        verify_signature(message, signature, modulus)
+        try:
+            verify_signature(message + b'X', signature, modulus)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('Modified signed metadata accepted')
         wrong = modulus[:2] + ("00" if modulus[2:4] != "00" else "01") + modulus[4:]
         try:
             sign_and_verify(message, key, wrong)
@@ -132,6 +166,7 @@ def self_test():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--verify-only", action="store_true")
     parser.add_argument("--tag")
     parser.add_argument("--commit")
     parser.add_argument("--x64", type=Path)
@@ -148,6 +183,10 @@ def main():
     key = os.environ.pop("EVERON_UPDATE_SIGNING_KEY", "").encode("ascii")
     modulus = args.public_key.read_text(encoding="ascii").removesuffix("\n")
     message = manifest_bytes(args.tag, args.commit, (args.x64, args.arm64, args.macos))
+    if args.verify_only:
+        verify_release_metadata(args.output, message, modulus)
+        print("Verified signed update metadata for", args.tag)
+        return
     signature = sign_and_verify(message, key, modulus)
     args.output.mkdir(parents=True, exist_ok=True)
     metadata_path = args.output / "everon-update-v1.txt"
