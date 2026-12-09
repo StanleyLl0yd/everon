@@ -1,7 +1,8 @@
 # Everon
 
-[![Windows CI](https://github.com/StanleyLl0yd/everon/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/StanleyLl0yd/everon/actions/workflows/build.yml)
-[![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows11&logoColor=white)](https://github.com/StanleyLl0yd/everon/releases)
+[![CI](https://github.com/StanleyLl0yd/everon/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/StanleyLl0yd/everon/actions/workflows/build.yml)
+[![Windows x64 / ARM64](https://img.shields.io/badge/Windows-x64%20%2F%20ARM64-0078D4?logo=windows11&logoColor=white)](https://github.com/StanleyLl0yd/everon/releases)
+[![macOS Universal 2](https://img.shields.io/badge/macOS-Universal%202-555555?logo=apple&logoColor=white)](https://github.com/StanleyLl0yd/everon/releases)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 
 [English](README.md) · [Русский](README.ru.md)
@@ -10,9 +11,9 @@ A lightweight native utility that prevents automatic system sleep while enabled.
 
 **Source version:** 3.2.0 · **Platforms:** Windows x64 / ARM64 (Zig) and macOS Universal 2 (Objective-C/AppKit)
 
-[GitHub Releases](https://github.com/StanleyLl0yd/everon/releases)
+**Downloads:** [Windows x64](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon.exe) · [Windows ARM64](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon-arm64.exe) · [macOS Universal 2](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon-macOS-universal.zip)
 
-[Official product page](https://stanleyll0yd.github.io/en/apps/everon/)
+[All releases and checksums](https://github.com/StanleyLl0yd/everon/releases) · [Official product page](https://stanleyll0yd.github.io/en/apps/everon/)
 
 ## Windows features
 
@@ -47,7 +48,7 @@ Everon is a keep-awake utility. It prevents automatic system sleep while enabled
 
 When **Respect Battery Saver** is enabled and Windows Battery Saver becomes active, Everon temporarily releases its keep-awake request and suppresses synthetic F15/F16/F17 input until Battery Saver is no longer active.
 
-The application is portable, requires no installer, and does not require administrator privileges. If **Start with Windows** is enabled, keep `Everon.exe` in a stable location; after moving the executable, enable autostart again so the stored path is updated.
+The application is portable, requires no installer, and does not require administrator privileges. If **Start with Windows** is enabled, keep the downloaded executable in a stable location; after moving the executable, enable autostart again so the stored path is updated.
 
 ## Usage
 
@@ -64,7 +65,7 @@ Choose `Everon-arm64.exe` on Windows ARM64. It uses the same native Zig/Win32 co
 
 ## macOS
 
-Download `Everon-macOS-universal.zip` from the release that includes macOS. Extract `Everon.app`, move it to Applications if using Start at Login, and open it. Control the app from its sun icon in the menu bar. Native IOKit assertions, timer modes, display and battery policies, optional keyboard input, hotkeys, login item and six languages are supported. Synthetic keyboard input is off by default and requires explicit macOS permission.
+Download `Everon-macOS-universal.zip` from the latest release. Extract `Everon.app`, move it to Applications if using Start at Login, and open it. Control the app from its sun icon in the menu bar. Native IOKit assertions, timer modes, display and battery policies, optional keyboard input, hotkeys, login item and six languages are supported. Synthetic keyboard input is off by default and requires explicit macOS permission.
 
 The Universal 2 package targets macOS 13 or later; hosted CI tests on macOS 15. It is ad-hoc signed, not Developer ID signed or notarized. Gatekeeper may restrict opening it; use only the approval options provided by macOS and organizational policy. Physical battery, sleep, menu-bar appearance and Intel hardware acceptance remain separate from CI evidence. See [macOS build and acceptance notes](macos/README.md).
 
@@ -89,7 +90,7 @@ The executable is `build/Release/Everon.exe`. CI verifies the native ReleaseSafe
 Get-Content .\Everon.exe.sha256
 ```
 
-The two SHA-256 values must match.
+For ARM64, use `Everon-arm64.exe` and its matching `.sha256` file instead. The two SHA-256 values must match.
 
 ## Changelog
 

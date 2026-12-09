@@ -1,7 +1,8 @@
 # Everon
 
-[![Windows CI](https://github.com/StanleyLl0yd/everon/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/StanleyLl0yd/everon/actions/workflows/build.yml)
-[![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows11&logoColor=white)](https://github.com/StanleyLl0yd/everon/releases)
+[![CI](https://github.com/StanleyLl0yd/everon/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/StanleyLl0yd/everon/actions/workflows/build.yml)
+[![Windows x64 / ARM64](https://img.shields.io/badge/Windows-x64%20%2F%20ARM64-0078D4?logo=windows11&logoColor=white)](https://github.com/StanleyLl0yd/everon/releases)
+[![macOS Universal 2](https://img.shields.io/badge/macOS-Universal%202-555555?logo=apple&logoColor=white)](https://github.com/StanleyLl0yd/everon/releases)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 
 [English](README.md) · [Русский](README.ru.md)
@@ -10,9 +11,9 @@ Everon — лёгкая нативная утилита, предотвраща�
 
 **Версия исходного кода:** 3.2.0 · **Платформы:** Windows x64 / ARM64 (Zig) и macOS Universal 2 (Objective-C/AppKit)
 
-[GitHub Releases](https://github.com/StanleyLl0yd/everon/releases)
+**Скачать:** [Windows x64](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon.exe) · [Windows ARM64](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon-arm64.exe) · [macOS Universal 2](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon-macOS-universal.zip)
 
-[Официальная страница приложения](https://stanleyll0yd.github.io/ru/apps/everon/)
+[Все релизы и контрольные суммы](https://github.com/StanleyLl0yd/everon/releases) · [Официальная страница приложения](https://stanleyll0yd.github.io/ru/apps/everon/)
 
 ## Возможности Windows
 
@@ -47,7 +48,7 @@ Everon предназначен для предотвращения автома
 
 Если включена настройка **Учитывать экономию заряда**, то при активации Battery Saver в Windows Everon временно снимает запрос на удержание системы активной и прекращает синтетическую отправку F15/F16/F17 до выхода из режима экономии заряда.
 
-Приложение portable, не требует установщика и прав администратора. Если включён **Запуск с Windows**, храните `Everon.exe` в постоянном месте; после перемещения файла включите автозапуск заново, чтобы обновить сохранённый путь.
+Приложение portable, не требует установщика и прав администратора. Если включён **Запуск с Windows**, храните скачанный EXE в постоянном месте; после перемещения файла включите автозапуск заново, чтобы обновить сохранённый путь.
 
 ## Использование
 
@@ -64,7 +65,7 @@ Everon предназначен для предотвращения автома
 
 ## macOS
 
-Скачайте `Everon-macOS-universal.zip` из релиза с поддержкой macOS. Распакуйте `Everon.app`, переместите его в «Программы», если нужен автозапуск, и откройте. Управление — через значок солнца в строке меню. Поддерживаются нативные запросы IOKit, режимы таймера, политики дисплея и батареи, опциональные нажатия клавиш, горячие клавиши, автозапуск и шесть языков. Синтетические нажатия выключены по умолчанию и требуют явного разрешения macOS.
+Скачайте `Everon-macOS-universal.zip` из последнего релиза. Распакуйте `Everon.app`, переместите его в «Программы», если нужен автозапуск, и откройте. Управление — через значок солнца в строке меню. Поддерживаются нативные запросы IOKit, режимы таймера, политики дисплея и батареи, опциональные нажатия клавиш, горячие клавиши, автозапуск и шесть языков. Синтетические нажатия выключены по умолчанию и требуют явного разрешения macOS.
 
 Universal 2 рассчитан на macOS 13 и новее; CI выполняется на macOS 15. Подпись ad-hoc, без Developer ID и нотариализации. Gatekeeper может ограничить запуск; используйте только предусмотренные macOS и корпоративной политикой способы разрешения. Проверка реальных переходов питания, внешнего вида строки меню и работы на Intel остаётся отдельной от CI. См. [сборку и проверку macOS](macos/README.md).
 
@@ -76,7 +77,7 @@ Universal 2 рассчитан на macOS 13 и новее; CI выполняе�
 
 ```powershell
 ./scripts/build.ps1
-# On native ARM64 Windows:
+# Для нативной Windows ARM64:
 ./scripts/build.ps1 -Architecture arm64
 ```
 
@@ -89,7 +90,7 @@ Universal 2 рассчитан на macOS 13 и новее; CI выполняе�
 Get-Content .\Everon.exe.sha256
 ```
 
-Значения SHA-256 должны совпадать.
+Для ARM64 используйте `Everon-arm64.exe` и соответствующий файл `.sha256`. Значения SHA-256 должны совпадать.
 
 ## История изменений
 
