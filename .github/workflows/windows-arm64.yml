@@ -40,7 +40,7 @@ jobs:
         run: ./scripts/verify-pe.ps1 -Architecture arm64
       - name: Test native UI and lifecycle
         shell: pwsh
-        run: ./scripts/test-native-ui.ps1 -MeasureRuntime
+        run: ./scripts/test-native-ui.ps1 -MeasureRuntime -AllowArm64ShellLimitation
       - name: Prepare candidate
         shell: pwsh
         run: |

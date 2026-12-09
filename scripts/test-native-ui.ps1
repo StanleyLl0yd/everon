@@ -1,7 +1,8 @@
 param(
     [string]$Executable = 'build/Release/Everon.exe',
     [string]$EvidenceDir = 'build/evidence',
-    [switch]$MeasureRuntime
+    [switch]$MeasureRuntime,
+    [switch]$AllowArm64ShellLimitation
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $EvidenceDir | Out-Null
@@ -482,6 +483,10 @@ function Test-LanguageAutoStart($process, [IntPtr]$window, [string]$exe) {
 }
 
 function Wait-OwnedTray($process, [IntPtr]$window) {
+    if ($script:simulatedTray) {
+        Wait-Responsive $process $window
+        return
+    }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $hr = 0
     do {
@@ -799,7 +804,7 @@ function Test-TrayHotkeyLifecycle([string]$exe) {
         }
         $result.checks.nativeRegistration = 'PASS'
         Wait-OwnedTray $process $window
-        $result.checks.trayRegistered = 'PASS'
+        $result.checks.trayRegistered = if ($script:simulatedTray) {'SKIPPED_KNOWN_RUNNER_LIMITATION'} else {'PASS'}
         if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
             -not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x10400)) {
             throw 'Cannot deliver tray callback to owned window'
@@ -887,7 +892,9 @@ function Measure-Runtime($exe) {
         $window = Wait-OwnedMain $process
         Wait-OwnedTray $process $window
         $clock.Stop()
-        $result.startupToTrayMs = $clock.Elapsed.TotalMilliseconds
+        $result.startupToTrayMs = if ($script:simulatedTray) {$null} else {$clock.Elapsed.TotalMilliseconds}
+        $result.shellRegistration = if ($script:simulatedTray) {'SIMULATED'} else {'NATIVE'}
+        $result.sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
         $result.disabled = Measure-Idle $process $window
         Open-OwnedTrayMenu $process $window
         Invoke-OwnedMenuItem $process $window 'Enable'
@@ -933,8 +940,44 @@ $settingsChecks = $null
 $timerRows = @()
 $trayHotkey = $null
 $completed = $false
-$exe = (Resolve-Path $Executable).Path
+$releaseExe = (Resolve-Path $Executable).Path
+$releaseHash = (Get-FileHash $releaseExe -Algorithm SHA256).Hash.ToLowerInvariant()
+$exe = $releaseExe
+$script:simulatedTray = $false
+$reference = $null
+$testRoot = $null
 try {
+    if ($AllowArm64ShellLimitation) {
+        if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64' -or
+            [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'Arm64') {
+            throw 'The documented Shell exception is restricted to native ARM64 hosted runners'
+        }
+        $reference = [EveronRuntimeProbe]::ReferenceTrayDiagnostic()
+        Write-Host "ARM64 Shell preflight: $reference"
+        if ($reference -eq 'Reference NIM_ADD failed: -2147467259; cbSize=976') {
+            # Never change the release executable or its sources. Substitute only the unavailable
+            # Shell notification boundary in a disposable, independently hashed test executable.
+            $testRoot = Join-Path $env:RUNNER_TEMP ("Everon-shell-test-" + [Guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Path $testRoot | Out-Null
+            Copy-Item -LiteralPath 'windows/zig' -Destination (Join-Path $testRoot 'zig') -Recurse
+            $traySource = Join-Path $testRoot 'zig/tray.zig'
+            $original = [IO.File]::ReadAllText($traySource)
+            $declaration = 'extern "shell32" fn Shell_NotifyIconW(u32, *Notify) callconv(.c) i32;'
+            if ($original.Split($declaration,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected Shell boundary' }
+            $replacement = 'fn Shell_NotifyIconW(action: u32, data: *Notify) callconv(.c) i32 { return if (data.size == @sizeOf(Notify) and action <= 4) 1 else 0; }'
+            [IO.File]::WriteAllText($traySource,$original.Replace($declaration,$replacement))
+            $exe = Join-Path $testRoot 'Everon.exe'
+            $flags = @('-target','aarch64-windows.win10','-O','ReleaseSafe','-lkernel32','-luser32','-ladvapi32','-lshell32','-lgdi32','-lcomctl32')
+            & zig build-exe (Join-Path $testRoot 'zig/main.zig') src/app.rc src/app.manifest @flags -fstrip --subsystem windows "-femit-bin=$exe"
+            if ($LASTEXITCODE -ne 0) { throw 'Disposable Shell-boundary test build failed' }
+            if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -eq $releaseHash) { throw 'Test executable must differ from release' }
+            $script:simulatedTray = $true
+            Write-Warning 'ARM64 hosted Shell NIM_ADD failure reproduced independently; notification API and rectangle checks are simulated/skipped. All other native lifecycle assertions remain mandatory. Test executable is never published.'
+        } elseif ($reference -notmatch '^Reference NIM_ADD=True; NIM_SETVERSION=True \(last error -?\d+\); rectangle=0x00000000; cbSize=976$') {
+            throw "Unexpected independent ARM64 Shell result: $reference"
+        }
+    }
+
     if (-not $hadKey) { New-Item -Path $key | Out-Null }
     foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled')) {
         New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
@@ -993,9 +1036,15 @@ try {
         }
         if (-not $hadKey -and @(Get-ChildItem $key).Count -eq 0) { Remove-Item $key }
     }
+    $testHash = if (Test-Path -LiteralPath $exe -PathType Leaf) {(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()} else {$null}
+    if ($testRoot) { Remove-Item -LiteralPath $testRoot -Recurse -Force }
+    if ((Get-FileHash $releaseExe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $releaseHash) { throw 'Release executable changed during UI tests' }
     [ordered]@{
-        status=$(if ($completed) {'PASS'} else {'FAIL'}); os=$os
-        sha256=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+        status=$(if (!$completed) {'FAIL'} elseif ($script:simulatedTray) {'PASS_WITH_SHELL_LIMITATION'} else {'PASS'}); os=$os
+        sha256=$releaseHash
+        testedExeSha256=$testHash
+        shellRegistration=$(if ($script:simulatedTray) {'SKIPPED_KNOWN_RUNNER_LIMITATION'} else {'NATIVE'})
+        shellReference=$reference
         settingsLifecycle=$settingsChecks
         timerLifecycle=$timerRows
         trayHotkeyLifecycle=$trayHotkey
