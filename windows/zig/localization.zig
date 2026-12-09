@@ -74,6 +74,12 @@ pub const StringID = enum {
     UpdateFailed,
     UpdateAvailable,
     UpdateOpenRelease,
+    UpdateDownload,
+    UpdateReleasePage,
+    UpdateDownloading,
+    UpdatePreparing,
+    UpdateInstallConfirm,
+    UpdateInstallFailed,
 };
 const names = [_][:0]const u16{ w("English"), w("Русский"), w("Français"), w("Deutsch"), w("Italiano"), w("Español") };
 const codes = [_][:0]const u16{ w("en"), w("ru"), w("fr"), w("de"), w("it"), w("es") };
@@ -151,6 +157,12 @@ const strings = blk: {
     .{ w("Could not check or verify the update. Please try again later."), w("Не удалось проверить наличие или подлинность обновления. Попробуйте позже."), w("Impossible de vérifier la mise à jour. Réessayez plus tard."), w("Das Update konnte nicht geprüft oder verifiziert werden. Versuchen Sie es später erneut."), w("Impossibile controllare o verificare l’aggiornamento. Riprova più tardi."), w("No se pudo comprobar o verificar la actualización. Inténtalo más tarde.") },
     .{ w("New version available: "), w("Доступна новая версия: "), w("Nouvelle version disponible : "), w("Neue Version verfügbar: "), w("Nuova versione disponibile: "), w("Nueva versión disponible: ") },
     .{ w("Open the official release page?"), w("Открыть официальную страницу релиза?"), w("Ouvrir la page officielle de la version ?"), w("Offizielle Release-Seite öffnen?"), w("Aprire la pagina ufficiale della versione?"), w("¿Abrir la página oficial de la versión?") },
+    .{ w("Download update"), w("Скачать обновление"), w("Télécharger la mise à jour"), w("Update herunterladen"), w("Scarica aggiornamento"), w("Descargar actualización") },
+    .{ w("Release page"), w("Страница релиза"), w("Page de la version"), w("Release-Seite"), w("Pagina della versione"), w("Página de la versión") },
+    .{ w("Downloading and verifying update…"), w("Загрузка и проверка обновления…"), w("Téléchargement et vérification…"), w("Update wird heruntergeladen und geprüft…"), w("Download e verifica dell’aggiornamento…"), w("Descargando y verificando la actualización…") },
+    .{ w("Preparing installation…"), w("Подготовка установки…"), w("Préparation de l’installation…"), w("Installation wird vorbereitet…"), w("Preparazione dell’installazione…"), w("Preparando la instalación…") },
+    .{ w("The update is verified. Install it and restart Everon now?"), w("Обновление проверено. Установить его и перезапустить Everon?"), w("La mise à jour est vérifiée. L’installer et redémarrer Everon ?"), w("Das Update wurde geprüft. Jetzt installieren und Everon neu starten?"), w("Aggiornamento verificato. Installarlo e riavviare Everon?"), w("Actualización verificada. ¿Instalarla y reiniciar Everon?") },
+    .{ w("The update could not be installed safely. Open the official release page for manual installation?"), w("Не удалось безопасно установить обновление. Открыть страницу релиза для ручной установки?"), w("Impossible d’installer la mise à jour en toute sécurité. Ouvrir la page officielle pour l’installer manuellement ?"), w("Das Update konnte nicht sicher installiert werden. Offizielle Release-Seite zur manuellen Installation öffnen?"), w("Impossibile installare l’aggiornamento in sicurezza. Aprire la pagina ufficiale per l’installazione manuale?"), w("No se pudo instalar la actualización de forma segura. ¿Abrir la página oficial para instalarla manualmente?") },
     };
 };
 

@@ -8,6 +8,7 @@
 #import "UpdateManifest.h"
 #import "UpdateSchedule.h"
 #import "UpdateInstall.h"
+#import "UpdateStage.h"
 #import <IOKit/ps/IOPowerSources.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 
@@ -30,7 +31,8 @@ static NSString *const EveronPrivacyURL = @"https://stanleyll0yd.github.io/apps/
 @property(nonatomic, strong) NSTimer *updateTimer;
 @property(nonatomic, strong) EveronUpdateSchedule *updateSchedule;
 @property(nonatomic, copy) NSString *pendingUpdateMessage;
-@property(nonatomic, copy) NSString *pendingUpdateVersion;
+@property(nonatomic, copy) NSDictionary<NSString *, id> *pendingUpdateOffer;
+@property(nonatomic) BOOL installingUpdate;
 @property(nonatomic, strong) NSTimer *keyPressTimer;
 @property(nonatomic, strong) NSDate *timerEnd;
 @property(nonatomic) BOOL enabled;
@@ -57,7 +59,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
 - (void)armUpdateCheck {
     [self.updateTimer invalidate];
     self.updateTimer = nil;
-    if (!self.updateSchedule || self.updateSchedule.running || self.sleeping ||
+    if (!self.updateSchedule || self.updateSchedule.running || self.sleeping || self.installingUpdate ||
         ![NSUserDefaults.standardUserDefaults boolForKey:@"AutoUpdateCheck"]) return;
     NSTimeInterval delay = fmax(0.01, [self.updateSchedule remainingAt:updateTickMs()] / 1000.0);
     self.updateTimer = [NSTimer timerWithTimeInterval:delay target:self selector:@selector(dailyUpdateCheck:) userInfo:nil repeats:NO];
@@ -82,6 +84,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     [self startUpdateCheck:YES];
 }
 - (void)startUpdateCheck:(BOOL)manual {
+    if (self.installingUpdate) return;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if (![self.updateSchedule startAutomatic:[defaults boolForKey:@"AutoUpdateCheck"] manual:manual tick:updateTickMs()]) {
         [self armUpdateCheck];
@@ -101,10 +104,10 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
         NSString *version = manifest[@"version"];
         NSString *notified = [defaults stringForKey:@"LastUpdateNotified"];
         if (version && (show || ([defaults boolForKey:@"AutoUpdateCheck"] && (!notified || EveronVersionNewer(version, notified))))) {
-            owner.pendingUpdateVersion = version;
+            owner.pendingUpdateOffer = manifest;
             owner.pendingUpdateMessage = [[Localization string:@"update_available"] stringByAppendingString:version];
         } else if (show) {
-            owner.pendingUpdateVersion = nil;
+            owner.pendingUpdateOffer = nil;
             owner.pendingUpdateMessage = [Localization string:checked ? @"update_current" : @"update_failed"];
         }
         [owner flushPendingUpdate];
@@ -112,29 +115,130 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
 }
 - (void)flushPendingUpdate {
     if (self.dialogOpen || self.sleeping || !self.pendingUpdateMessage) return;
-    NSString *version = self.pendingUpdateVersion;
+    NSDictionary *offer = self.pendingUpdateOffer;
+    NSString *version = offer[@"version"];
     NSString *message = self.pendingUpdateMessage;
     self.pendingUpdateMessage = nil;
-    self.pendingUpdateVersion = nil;
+    self.pendingUpdateOffer = nil;
     self.dialogOpen = YES;
     @try {
         NSAlert *alert = [NSAlert new];
         alert.icon = NSApp.applicationIconImage;
         alert.messageText = message;
-        [alert addButtonWithTitle:[Localization string:@"common_ok"]];
         if (version) {
+            [alert addButtonWithTitle:[Localization string:@"update_download"]];
+            [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
+            [alert addButtonWithTitle:[Localization string:@"update_release_page"]];
             NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
             NSString *notified = [defaults stringForKey:@"LastUpdateNotified"];
             if (!notified || EveronVersionNewer(version,notified)) [defaults setObject:version forKey:@"LastUpdateNotified"];
-            alert.informativeText = [Localization string:@"update_open_release"];
-            [alert addButtonWithTitle:[Localization string:@"update_release_page"]];
-        }
+        } else [alert addButtonWithTitle:[Localization string:@"common_ok"]];
         [NSApp activateIgnoringOtherApps:YES];
-        if ([alert runModal] == NSAlertSecondButtonReturn && version) {
-            NSURL *url = [NSURL URLWithString:[@"https://github.com/StanleyLl0yd/everon/releases/tag/v" stringByAppendingString:version]];
-            if (url) [NSWorkspace.sharedWorkspace openURL:url];
-        }
+        NSModalResponse response = [alert runModal];
+        if (version && response == NSAlertThirdButtonReturn) [self openUpdateRelease:version];
+        if (version && response == NSAlertFirstButtonReturn) [self downloadUpdate:offer];
     } @finally { self.dialogOpen = NO; [self flushPendingUpdate]; }
+}
+
+- (void)openUpdateRelease:(NSString *)version {
+    NSURL *url = [NSURL URLWithString:[@"https://github.com/StanleyLl0yd/everon/releases/tag/v" stringByAppendingString:version]];
+    if (url) [NSWorkspace.sharedWorkspace openURL:url];
+}
+- (void)updateFallback:(NSString *)version {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [Localization string:@"update_install_failed"];
+    [alert addButtonWithTitle:[Localization string:@"update_release_page"]];
+    [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
+    if ([alert runModal] == NSAlertFirstButtonReturn) [self openUpdateRelease:version];
+}
+- (NSAlert *)updateProgress:(NSString *)message cancel:(BOOL)cancel {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = message;
+    if (cancel) [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
+    else {
+        NSButton *button = [alert addButtonWithTitle:[Localization string:@"common_ok"]];
+        button.enabled = NO;
+        button.keyEquivalent = @"";
+    }
+    NSProgressIndicator *progress = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0,0,240,20)];
+    progress.indeterminate = YES;
+    progress.style = NSProgressIndicatorStyleBar;
+    [progress startAnimation:nil];
+    alert.accessoryView = progress;
+    return alert;
+}
+- (void)downloadUpdate:(NSDictionary<NSString *, id> *)offer {
+    NSString *current = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    NSString *version = offer[@"version"];
+    if (self.installingUpdate || !version) return;
+    self.installingUpdate = YES;
+    [self.updateTimer invalidate];
+    self.updateTimer = nil;
+    @try {
+        NSAlert *progress = [self updateProgress:[Localization string:@"update_downloading"] cancel:YES];
+        __block BOOL done = NO, cancelled = NO;
+        __block NSURL *stage = nil;
+        NSURLSessionDataTask *task = EveronDownloadVerifiedUpdate(offer, current, ^(NSData * _Nullable data) {
+            if (cancelled) return;
+            if (!data) { done = YES; [NSApp stopModalWithCode:NSModalResponseOK]; return; }
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                NSURL *prepared = EveronStageUpdate(offer, data, current);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (cancelled) {
+                        if (prepared) [NSFileManager.defaultManager removeItemAtURL:prepared error:NULL];
+                        return;
+                    }
+                    stage = prepared;
+                    done = YES;
+                    [NSApp stopModalWithCode:NSModalResponseOK];
+                });
+            });
+        });
+        (void)[progress runModal];
+        if (!done) { cancelled = YES; [task cancel]; return; }
+        if (!stage) { [self updateFallback:version]; return; }
+        NSAlert *confirm = [NSAlert new];
+        confirm.messageText = [Localization string:@"update_install_confirm"];
+        [confirm addButtonWithTitle:[Localization string:@"update_install_restart"]];
+        [confirm addButtonWithTitle:[Localization string:@"common_cancel"]];
+        if ([confirm runModal] != NSAlertFirstButtonReturn) {
+            [NSFileManager.defaultManager removeItemAtURL:stage error:NULL];
+            return;
+        }
+        [self persistState];
+        if (![NSUserDefaults.standardUserDefaults synchronize]) {
+            [NSFileManager.defaultManager removeItemAtURL:stage error:NULL];
+            [self updateFallback:version];
+            return;
+        }
+        NSAlert *preparing = [self updateProgress:[Localization string:@"update_preparing"] cancel:NO];
+        __block BOOL authorized = NO, completed = NO;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            BOOL accepted = EveronStartUpdateHelper(stage);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                authorized = accepted;
+                completed = YES;
+                [NSApp stopModalWithCode:NSModalResponseOK];
+            });
+        });
+        // Do not permit a second installation or a premature process exit
+        // between helper authorization and the controlled restart.
+        while (!completed) (void)[preparing runModal];
+        if (!authorized) {
+            [NSFileManager.defaultManager removeItemAtURL:stage error:NULL];
+            [self updateFallback:version];
+            return;
+        }
+        self.installingUpdate = NO;
+        [NSApp terminate:nil];
+    } @finally {
+        self.installingUpdate = NO;
+        [self armUpdateCheck];
+    }
+}
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    (void)sender;
+    return self.installingUpdate ? NSTerminateCancel : NSTerminateNow;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {

@@ -116,6 +116,86 @@ fn appendVersion(text: *a.Text, version: manifest.Version) void {
         text.number(part,1);
     }
 }
+const TaskDialogButton = extern struct { id: i32, text: a.Wide };
+const TaskDialog = extern struct {
+    size: u32 = @sizeOf(TaskDialog), parent: H, instance: H = null,
+    flags: u32 = 0, common: u32 = 0,
+    title: ?a.Wide = null, icon: H = null, instruction: ?a.Wide = null, content: ?a.Wide = null,
+    button_count: u32 = 0, buttons: ?[*]const TaskDialogButton = null, default_button: i32 = 0,
+    radio_count: u32 = 0, radios: ?[*]const TaskDialogButton = null, default_radio: i32 = 0,
+    verification: ?a.Wide = null, expanded: ?a.Wide = null, expanded_control: ?a.Wide = null, collapsed_control: ?a.Wide = null,
+    footer_icon: H = null, footer: ?a.Wide = null,
+    callback: ?*const fn(H,u32,usize,isize,isize) callconv(.c) i32 = null,
+    data: isize = 0, width: u32 = 0,
+};
+extern "comctl32" fn TaskDialogIndirect(*const TaskDialog,?*i32,?*i32,?*i32) callconv(.c) i32;
+const Work = struct {
+    offer: update.Offer,
+    stage: ?install.Stage = null,
+    cancelled: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    phase: enum { download, authorize } = .download,
+    thread: H = null,
+    authorized: bool = false,
+    fn run(raw: ?*anyopaque) callconv(.c) u32 {
+        const self: *Work = @ptrCast(@alignCast(raw orelse return 1));
+        const current = manifest.parseVersion(l.version) catch unreachable;
+        switch (self.phase) {
+            .download => {
+                const payload = update.fetchPayload(&self.offer,current,&self.cancelled) catch return 1;
+                defer payload.deinit();
+                if (self.cancelled.load(.acquire)) return 1;
+                self.stage = install.prepare(&self.offer,current,payload.bytes()) catch return 1;
+            },
+            .authorize => {
+                install.startHelper(&self.stage.?,current) catch return 1;
+                self.authorized=true;
+            },
+        }
+        return 0;
+    }
+    fn callback(hwnd: H,notice: u32,wp: usize,lp: isize,data: isize) callconv(.c) i32 {
+        _ = lp;
+        const self: *Work = @ptrFromInt(@as(usize,@bitCast(data)));
+        switch (notice) {
+            0 => { _ = a.SendMessageW(hwnd,0x0400+107,1,50); },
+            2 => {
+                if (WaitForSingleObject(self.thread,0)==0) return 0;
+                if (self.phase==.download and wp==2) {
+                    self.cancelled.store(true,.release);
+                    _ = a.SendMessageW(hwnd,0x0400+111,2,0);
+                }
+                return 1;
+            },
+            4 => if (WaitForSingleObject(self.thread,0)==0) { _ = a.SendMessageW(hwnd,0x0400+102,if (self.phase==.download) 2 else 1,0); },
+            else => {},
+        }
+        return 0;
+    }
+    fn execute(self: *Work,hwnd: H,lang: l.Language) bool {
+        self.thread = CreateThread(null,0,run,self,0,null) orelse return false;
+        defer { _ = CloseHandle(self.thread); self.thread=null; }
+        // Native modal progress keeps the app's message pump alive. Cancellation
+        // is accepted only before the helper receives installation authorization.
+        const config: TaskDialog = .{
+            .parent=hwnd,.flags=0x1000|0x0800|0x0400,
+            .common=if (self.phase==.download) 8 else 1,
+            .title=w("Everon"),
+            .instruction=l.get(lang,if (self.phase==.download) .UpdateDownloading else .UpdatePreparing).ptr,
+            .callback=callback,.data=@bitCast(@intFromPtr(self)),
+        };
+        if (TaskDialogIndirect(&config,null,null,null)<0) {
+            if (self.phase==.download) self.cancelled.store(true,.release);
+            // Do not return while the worker still references stack storage.
+            _ = WaitForSingleObject(self.thread,0xffffffff);
+        }
+        return WaitForSingleObject(self.thread,0xffffffff)==0;
+    }
+    fn dispose(self: *Work) void {
+        if (self.stage) |*stage| {
+            if (!self.authorized) stage.discard();
+        }
+    }
+};
 const App = struct {
     instance: H = null,
     hwnd: H = null,
@@ -138,9 +218,10 @@ const App = struct {
     update_schedule: schedule.Schedule = .{},
     update_history: cfg.UpdateHistory = .{},
     update_thread: H = null,
+    installing: bool = false,
     fn armUpdateCheck(self: *App) void {
         self.cancel(update_timer);
-        if (!self.settings.auto_update or self.update_schedule.running or self.closing) return;
+        if (!self.settings.auto_update or self.update_schedule.running or self.closing or self.installing) return;
         _ = self.set(update_timer,@intCast(@max(1,self.update_schedule.remaining(tm.tickNow()))));
     }
     fn restoreUpdates(self: *App) void {
@@ -161,6 +242,7 @@ const App = struct {
         self.armUpdateCheck();
     }
     fn startUpdateCheck(self: *App, manual: bool) void {
+        if (self.installing) return;
         if (!self.update_schedule.start(self.settings.auto_update,manual,tm.tickNow())) {
             if (manual and self.update_schedule.running) self.notify(.UpdateChecking);
             self.armUpdateCheck();
@@ -192,7 +274,7 @@ const App = struct {
         self.update_history.last_attempt_ms = tm.utcNow()/10000;
         const result = update_result;
         var text: a.Text = .{};
-        var offer: ?manifest.Version = null;
+        var offer: ?update.Offer = null;
         switch (result) {
             .failure => if (manual) { text.add(l.get(self.settings.language,.UpdateFailed)); },
             .current => if (manual) { text.add(l.get(self.settings.language,.UpdateCurrent)); },
@@ -206,7 +288,7 @@ const App = struct {
                 if (manual or (self.settings.auto_update and code > self.update_history.last_notified)) {
                     text.add(l.get(self.settings.language,.UpdateAvailable));
                     appendVersion(&text,available.version);
-                    offer = available.version;
+                    offer = signed_offer;
                     self.update_history.last_notified = @max(code,self.update_history.last_notified);
                 }
             },
@@ -219,20 +301,58 @@ const App = struct {
             return;
         }
         self.modal = true;
-        if (offer) |version| {
-            text.add(w("\n\n"));
-            text.add(l.get(self.settings.language,.UpdateOpenRelease));
-            const response = a.MessageBoxW(self.hwnd,text.slice().ptr,w("Everon"),0x44);
-            if (!self.finishDialog() and response == 6) {
-                var url: a.Text = .{};
-                url.add(w("https://github.com/StanleyLl0yd/everon/releases/tag/v"));
-                appendVersion(&url,version);
-                _ = a.ShellExecuteW(self.hwnd,w("open"),url.slice().ptr,null,null,1);
-            }
+        if (offer) |signed_offer| {
+            self.reviewUpdate(&text,signed_offer);
+            _ = self.finishDialog();
         } else {
             _ = a.MessageBoxW(self.hwnd,text.slice().ptr,w("Everon"),0x40);
             _ = self.finishDialog();
         }
+    }
+    fn reviewUpdate(self: *App,text: *const a.Text,offer: update.Offer) void {
+        const current=manifest.parseVersion(l.version) catch unreachable;
+        const verified=offer.authenticate(current) catch return;
+        const lang=self.settings.language;
+        const buttons=[_]TaskDialogButton{
+            .{.id=100,.text=l.get(lang,.UpdateDownload).ptr},
+            .{.id=101,.text=l.get(lang,.UpdateReleasePage).ptr},
+        };
+        const config: TaskDialog=.{.parent=self.hwnd,.common=8,.title=w("Everon"),
+            .instruction=text.slice().ptr,.button_count=buttons.len,.buttons=&buttons,.default_button=2};
+        var selected: i32=2;
+        if (TaskDialogIndirect(&config,&selected,null,null)<0 or self.closing) return;
+        if (selected==101) { self.openRelease(verified.version); return; }
+        if (selected!=100) return;
+        self.installing=true;
+        self.cancel(update_timer);
+        defer { self.installing=false; if (!self.closing) self.armUpdateCheck(); }
+        var work: Work=.{.offer=offer};
+        defer work.dispose();
+        if (!work.execute(self.hwnd,lang) or work.stage==null or work.cancelled.load(.acquire)) {
+            if (!work.cancelled.load(.acquire) and !self.closing) self.updateFallback(verified.version);
+            return;
+        }
+        if (self.closing or self.exit_pending) return;
+        const answer=a.MessageBoxW(self.hwnd,l.get(lang,.UpdateInstallConfirm).ptr,w("Everon"),0x124);
+        if (answer!=6 or self.closing or self.exit_pending) return;
+        // Persist the live state before handing off, without resetting its timer.
+        if (!self.settings.save(cfg.path)) { self.updateFallback(verified.version); return; }
+        work.phase=.authorize;
+        if (!work.execute(self.hwnd,lang) or !work.authorized) {
+            if (!self.closing) self.updateFallback(verified.version);
+            return;
+        }
+        if (!self.closing) _ = DestroyWindow(self.hwnd);
+    }
+    fn openRelease(self: *App,version: manifest.Version) void {
+        var url: a.Text=.{};
+        url.add(w("https://github.com/StanleyLl0yd/everon/releases/tag/v"));
+        appendVersion(&url,version);
+        _ = a.ShellExecuteW(self.hwnd,w("open"),url.slice().ptr,null,null,1);
+    }
+    fn updateFallback(self: *App,version: manifest.Version) void {
+        if (a.MessageBoxW(self.hwnd,l.get(self.settings.language,.UpdateInstallFailed).ptr,w("Everon"),0x134)==6)
+            self.openRelease(version);
     }
     fn warn(self: *App, id: l.StringID) void {
         if (self.tray.added) self.tray.notify(self.settings.language,l.get(self.settings.language,id),true)

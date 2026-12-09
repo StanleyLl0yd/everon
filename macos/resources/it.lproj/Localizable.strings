@@ -51,3 +51,9 @@
 "update_available" = "Nuova versione disponibile: ";
 "update_open_release" = "Aprire la pagina ufficiale della versione?";
 "update_release_page" = "Pagina della versione";
+"update_download" = "Scarica aggiornamento";
+"update_downloading" = "Download e verifica dell’aggiornamento…";
+"update_preparing" = "Preparazione dell’installazione…";
+"update_install_confirm" = "Aggiornamento verificato. Installarlo e riavviare Everon?";
+"update_install_failed" = "Impossibile installare l’aggiornamento in sicurezza. Aprire la pagina ufficiale per l’installazione manuale?";
+"update_install_restart" = "Installa e riavvia";
