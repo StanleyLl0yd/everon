@@ -201,28 +201,10 @@ public static class EveronRuntimeProbe {
         var info = new GuiThreadInfo { Size=(uint)Marshal.SizeOf(typeof(GuiThreadInfo)) };
         return GetGUIThreadInfo(thread,ref info) && info.MenuOwner == owner && (info.Flags & 0x14) != 0;
     }
-    [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
-    [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr window, ref Point point);
-    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out Rect rect);
-    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
-
-    private static bool ClickAccessibleMenuItem(IntPtr owner, IntPtr popup, int pid, uint thread, Accessible item, object id) {
-        int x,y,width,height;
-        if (item.accLocation(out x,out y,out width,out height,id) != 0 || width <= 0 || height <= 0) return false;
-        var point = new Point { X=x+width/2, Y=y+height/2 };
-        if (!OwnMenu(owner,pid,thread) || !OwnWindow(popup,pid) || !IsWindowVisible(popup) ||
-            WindowFromPoint(point) != popup || !ScreenToClient(popup,ref point)) return false;
-        Rect bounds;
-        if (!GetClientRect(popup,out bounds) || point.X < 0 || point.Y < 0 ||
-            point.X >= bounds.Right || point.Y >= bounds.Bottom || point.X > 32767 || point.Y > 32767) return false;
-        var lp = new IntPtr((point.Y << 16) | point.X);
-        // Post only to the independently verified owned popup, never the global input queue.
-        return PostMessageW(popup,0x200,UIntPtr.Zero,lp) &&
-            PostMessageW(popup,0x201,(UIntPtr)1,lp) &&
-            PostMessageW(popup,0x202,UIntPtr.Zero,lp);
-    }
     public static string MenuProbeDiagnostic { get; private set; }
+    public static IntPtr NativeMenuFallback { get; private set; }
     public static bool InvokeMenuItem(IntPtr owner, int pid, string expectedName) {
+        NativeMenuFallback = IntPtr.Zero;
         MenuProbeDiagnostic = "Owned GUI thread not in menu mode";
         uint actual;
         var thread = GetWindowThreadProcessId(owner,out actual);
@@ -265,8 +247,9 @@ public static class EveronRuntimeProbe {
                             throw new InvalidOperationException("Menu ownership changed before action");
                         hr = item.accDoDefaultAction(id);
                         if (hr == unchecked((int)0x80020003) && RuntimeInformation.ProcessArchitecture == Architecture.Arm64) {
-                            if (ClickAccessibleMenuItem(owner,popup,pid,thread,item,id)) return true;
-                            throw new InvalidOperationException("MSAA default action unavailable; owned popup click could not be delivered: " + name);
+                            NativeMenuFallback = popup;
+                            MenuProbeDiagnostic = "Managed MSAA default action unavailable";
+                            return false;
                         }
                         if (hr != 0) throw new InvalidOperationException(String.Format("MSAA menu action failed: 0x{0:X8}",hr));
                         return true;
@@ -654,6 +637,23 @@ function Invoke-OwnedMenuItem($process, [IntPtr]$window, [string]$name) {
     do {
         if ($process.HasExited) { throw "Everon exited before menu action: $name" }
         if ([EveronRuntimeProbe]::InvokeMenuItem($window,$process.Id,$name)) { return }
+        $popup = [EveronRuntimeProbe]::NativeMenuFallback
+        if ($popup -ne [IntPtr]::Zero) {
+            if (-not $script:nativeMenuDriver) { throw 'Native ARM64 menu driver not built' }
+            $driver = [Diagnostics.Process]::new()
+            $driver.StartInfo.FileName = $script:nativeMenuDriver
+            $driver.StartInfo.UseShellExecute = $false
+            $driver.StartInfo.ArgumentList.Add($window.ToInt64().ToString())
+            $driver.StartInfo.ArgumentList.Add($popup.ToInt64().ToString())
+            $driver.StartInfo.ArgumentList.Add($process.Id.ToString())
+            $driver.StartInfo.ArgumentList.Add($name)
+            try {
+                if (-not $driver.Start()) { throw 'Native menu driver did not start' }
+                if (-not $driver.WaitForExit(5000)) { $driver.Kill(); $driver.WaitForExit(); throw 'Native menu driver timed out' }
+                if ($driver.ExitCode -ne 0) { throw "Native menu driver failed: $name, exit=$($driver.ExitCode)" }
+                return
+            } finally { $driver.Dispose() }
+        }
         Start-Sleep -Milliseconds 50
     } while ($clock.ElapsedMilliseconds -lt 5000)
     throw "Accessible menu item not available: $name; $([EveronRuntimeProbe]::MenuProbeDiagnostic)"
@@ -970,12 +970,19 @@ $exe = $releaseExe
 $script:simulatedTray = $false
 $reference = $null
 $testRoot = $null
+$script:nativeMenuDriver = $null
+$driverRoot = $null
 try {
     if ($AllowArm64ShellLimitation) {
         if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64' -or
             [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'Arm64') {
             throw 'The documented Shell exception is restricted to native ARM64 hosted runners'
         }
+        $driverRoot = Join-Path $env:RUNNER_TEMP ("Everon-menu-driver-" + [Guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $driverRoot | Out-Null
+        $script:nativeMenuDriver = Join-Path $driverRoot 'menu-driver.exe'
+        & zig c++ -target aarch64-windows-gnu -O2 -Wall -Wextra -Werror scripts/menu-driver.cpp -loleacc -lole32 -loleaut32 -luser32 -o $script:nativeMenuDriver
+        if ($LASTEXITCODE -ne 0) { throw 'Native ARM64 menu driver compilation failed' }
         $reference = [EveronRuntimeProbe]::ReferenceTrayDiagnostic()
         Write-Host "ARM64 Shell preflight: $reference"
         if ($reference -eq 'Reference NIM_ADD failed: -2147467259; cbSize=976') {
@@ -1062,6 +1069,7 @@ try {
     }
     $testHash = if (Test-Path -LiteralPath $exe -PathType Leaf) {(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()} else {$null}
     if ($testRoot) { Remove-Item -LiteralPath $testRoot -Recurse -Force }
+    if ($driverRoot) { Remove-Item -LiteralPath $driverRoot -Recurse -Force }
     if ((Get-FileHash $releaseExe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $releaseHash) { throw 'Release executable changed during UI tests' }
     [ordered]@{
         status=$(if (!$completed) {'FAIL'} elseif ($script:simulatedTray) {'PASS_WITH_SHELL_LIMITATION'} else {'PASS'}); os=$os
