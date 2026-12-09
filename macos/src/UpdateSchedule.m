@@ -38,6 +38,7 @@ uint64_t EveronUpdateInitialDelay(uint64_t last, uint64_t now) {
     return manual;
 }
 - (uint64_t)reconciledAttemptAt:(uint64_t)now tick:(uint64_t)tick {
-    return elapsed(now, EveronUpdateDayMs - MIN(EveronUpdateDayMs, [self remainingAt:tick]));
+    uint64_t remaining = [self remainingAt:tick];
+    return elapsed(now, EveronUpdateDayMs - (remaining < EveronUpdateDayMs ? remaining : EveronUpdateDayMs));
 }
 @end

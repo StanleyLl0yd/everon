@@ -48,8 +48,8 @@ static void PowerSourceChanged(void *context) {
     [(__bridge AppDelegate *)context powerChanged:nil];
 }
 
-static uint64_t updateWallMs(void) { return (uint64_t)MAX(0.0, NSDate.date.timeIntervalSince1970 * 1000.0); }
-static uint64_t updateTickMs(void) { return (uint64_t)MAX(0.0, EveronContinuousNow() * 1000.0); }
+static uint64_t updateWallMs(void) { return (uint64_t)fmax(0.0, NSDate.date.timeIntervalSince1970 * 1000.0); }
+static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuousNow() * 1000.0); }
 
 @implementation AppDelegate
 
@@ -58,7 +58,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)MAX(0.0, EveronContinuousN
     self.updateTimer = nil;
     if (!self.updateSchedule || self.updateSchedule.running || self.sleeping ||
         ![NSUserDefaults.standardUserDefaults boolForKey:@"AutoUpdateCheck"]) return;
-    NSTimeInterval delay = MAX(0.01, [self.updateSchedule remainingAt:updateTickMs()] / 1000.0);
+    NSTimeInterval delay = fmax(0.01, [self.updateSchedule remainingAt:updateTickMs()] / 1000.0);
     self.updateTimer = [NSTimer timerWithTimeInterval:delay target:self selector:@selector(dailyUpdateCheck:) userInfo:nil repeats:NO];
     [NSRunLoop.mainRunLoop addTimer:self.updateTimer forMode:NSRunLoopCommonModes];
 }

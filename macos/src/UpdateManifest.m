@@ -1,7 +1,7 @@
 #import "UpdateManifest.h"
 #import <Security/Security.h>
 
-static BOOL decimal(NSString *text, NSUInteger limit, NSUInteger *out) {
+static BOOL parseDecimal(NSString *text, NSUInteger limit, NSUInteger *out) {
     if (text.length == 0 || (text.length > 1 && [text characterAtIndex:0] == '0')) return NO;
     NSUInteger n = 0;
     for (NSUInteger i = 0; i < text.length; i++) {
@@ -20,7 +20,7 @@ static NSArray<NSNumber *> *versionParts(NSString *text) {
     NSMutableArray<NSNumber *> *result = [NSMutableArray arrayWithCapacity:3];
     for (NSString *part in parts) {
         NSUInteger n;
-        if (!decimal(part, 65535, &n)) return nil;
+        if (!parseDecimal(part, 65535, &n)) return nil;
         [result addObject:@(n)];
     }
     return result;
@@ -60,7 +60,7 @@ NSDictionary<NSString *, id> *EveronParseUpdateManifest(NSData *data) {
         NSString *value = field(lines[i+3], [names[i] stringByAppendingString:@"="]);
         NSArray<NSString *> *parts = [value componentsSeparatedByString:@":"];
         NSUInteger size;
-        if (parts.count != 2 || !decimal(parts[0], 32 * 1024 * 1024, &size) || size == 0 || !lowerHex(parts[1], 64)) return nil;
+        if (parts.count != 2 || !parseDecimal(parts[0], 32 * 1024 * 1024, &size) || size == 0 || !lowerHex(parts[1], 64)) return nil;
         assets[names[i]] = @{@"size": @(size), @"sha256": parts[1]};
     }
     return @{@"version": version, @"commit": commit, @"assets": [assets copy]};

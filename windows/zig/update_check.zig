@@ -150,6 +150,7 @@ pub fn fetchPayload(offer: protocol.Manifest, cancel: *const std.atomic.Value(bo
 }
 
 test "release redirects only reach the exact official HTTPS asset hosts" {
+    @setEvalBranchQuota(10000);
     const redirect = assetRedirect(w("https://release-assets.githubusercontent.com/example?key=abc")) orelse return error.InvalidRedirect;
     try std.testing.expectEqualSlices(u16, w("/example?key=abc"), redirect.path);
     for ([_][:0]const u16{w("http://release-assets.githubusercontent.com/x"), w("https://release-assets.githubusercontent.com.evil.example/x"), w("https://release-assets.githubusercontent.com@evil.example/x"), w("https://release-assets.githubusercontent.com:443/x"), w("https://release-assets.githubusercontent.com/x#fragment"), w("https://release-assets.githubusercontent.com/x\\y"), w("https://github.com/x")}) |bad|
