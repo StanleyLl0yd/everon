@@ -8,7 +8,7 @@
 
 A lightweight native Windows tray utility that prevents automatic system sleep while it is enabled. Everon runs without a main window and is controlled from the system tray.
 
-**Source version:** 3.0.2 · **Platform:** Windows 10/11 x64 · **Language:** Zig
+**Source version:** 3.0.3 · **Platform:** Windows 10/11 x64 · **Language:** Zig
 
 [GitHub Releases](https://github.com/StanleyLl0yd/everon/releases)
 

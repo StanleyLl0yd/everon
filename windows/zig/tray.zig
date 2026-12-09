@@ -22,40 +22,10 @@ const Notify = extern struct {
     guid: a.Guid,
     balloon: H,
 };
-const BitmapHeader = extern struct {
-    size: u32 = 124,
-    width: i32,
-    height: i32,
-    planes: u16 = 1,
-    bits: u16 = 32,
-    compression: u32 = 3,
-    image_size: u32 = 0,
-    xppm: i32 = 0,
-    yppm: i32 = 0,
-    used: u32 = 0,
-    important: u32 = 0,
-    red: u32 = 0xff0000,
-    green: u32 = 0xff00,
-    blue: u32 = 0xff,
-    alpha: u32 = 0xff000000,
-    rest: [68]u8 = @splat(0),
-};
-const IconInfo = extern struct { icon: i32, x: u32 = 0, y: u32 = 0, mask: H, color: H };
 extern "shell32" fn Shell_NotifyIconW(u32, *Notify) callconv(.c) i32;
 extern "user32" fn GetSystemMetrics(i32) callconv(.c) i32;
 extern "user32" fn LoadImageW(H, a.ResourceName, u32, i32, i32, u32) callconv(.c) H;
-extern "user32" fn LoadIconW(H, a.ResourceName) callconv(.c) H;
 extern "user32" fn DestroyIcon(H) callconv(.c) i32;
-extern "user32" fn GetDC(H) callconv(.c) H;
-extern "user32" fn ReleaseDC(H, H) callconv(.c) i32;
-extern "gdi32" fn CreateDIBSection(H, *const BitmapHeader, u32, *?[*]u8, H, u32) callconv(.c) H;
-extern "gdi32" fn CreateCompatibleDC(H) callconv(.c) H;
-extern "gdi32" fn DeleteDC(H) callconv(.c) i32;
-extern "gdi32" fn DeleteObject(H) callconv(.c) i32;
-extern "gdi32" fn SelectObject(H, H) callconv(.c) H;
-extern "gdi32" fn CreateBitmap(i32, i32, u32, u32, ?*const anyopaque) callconv(.c) H;
-extern "user32" fn DrawIconEx(H, i32, i32, H, i32, i32, u32, H, u32) callconv(.c) i32;
-extern "user32" fn CreateIconIndirect(*const IconInfo) callconv(.c) H;
 extern "user32" fn CreatePopupMenu() callconv(.c) H;
 extern "user32" fn DestroyMenu(H) callconv(.c) i32;
 extern "user32" fn GetMenuItemCount(H) callconv(.c) i32;
@@ -78,33 +48,6 @@ fn copy(dst: []u16, src: []const u16) void {
     if (n != 0 and n < src.len and src[n-1] >= 0xd800 and src[n-1] <= 0xdbff) n -= 1;
     @memcpy(dst[0..n], src[0..n]);
     dst[n] = 0;
-}
-fn muted(source: H, width: i32, height: i32) H {
-    if (source == null or width <= 0 or height <= 0 or width > 1024 or height > 1024) return null;
-    const screen = GetDC(null) orelse return null;
-    defer _ = ReleaseDC(null, screen);
-    const header: BitmapHeader = .{ .width = width, .height = -height };
-    var raw: ?[*]u8 = null;
-    const color = CreateDIBSection(screen, &header, 0, &raw, null, 0) orelse return null;
-    defer _ = DeleteObject(color);
-    const memory = CreateCompatibleDC(screen) orelse return null;
-    defer _ = DeleteDC(memory);
-    const pixels = (raw orelse return null)[0..@as(usize,@intCast(width * height * 4))];
-    const old = SelectObject(memory, color);
-    if (old == null or @intFromPtr(old) == std.math.maxInt(usize)) return null;
-    @memset(pixels, 0);
-    const drawn = DrawIconEx(memory, 0, 0, source, width, height, 0, null, 3);
-    _ = SelectObject(memory, old);
-    if (drawn == 0) return null;
-    var i: usize = 0;
-    while (i < pixels.len) : (i += 4) {
-        const gray = (@as(u32,pixels[i+2])*30 + @as(u32,pixels[i+1])*59 + @as(u32,pixels[i])*11)/100;
-        const value: u8 = @intCast((gray + 180)/2);
-        @memset(pixels[i..][0..3], value);
-    }
-    const mask = CreateBitmap(width, height, 1, 1, null) orelse return null;
-    defer _ = DeleteObject(mask);
-    return CreateIconIndirect(&.{ .icon = 1, .mask = mask, .color = color });
 }
 pub fn status(s: cfg.Settings, paused: bool, display: bool) a.Text {
     var t: a.Text = .{};
@@ -141,19 +84,15 @@ pub const Tray = struct {
     data: Notify = std.mem.zeroes(Notify),
     active: H = null,
     inactive: H = null,
-    owned: bool = false,
     added: bool = false,
     pub fn add(self: *Tray, hwnd: H, instance: H, on: bool) bool {
         self.remove();
         const width = GetSystemMetrics(49);
         const height = GetSystemMetrics(50);
-        self.active = LoadImageW(instance,a.resource(101),1,width,height,0);
-        self.owned = self.active != null;
-        // Some resource loaders cannot load a particular size. Retry only the
-        // application's own icon, never silently display an unrelated system icon.
-        if (!self.owned) self.active = LoadIconW(instance,a.resource(101));
-        if (self.active == null) return false;
-        self.inactive = muted(self.active,width,height);
+        // Use the canonical sun raster derivatives without a background tile.
+        self.active = LoadImageW(instance,a.resource(106),1,width,height,0);
+        self.inactive = LoadImageW(instance,a.resource(107),1,width,height,0);
+        if (self.active == null or self.inactive == null) { self.remove(); return false; }
         self.data.size = @sizeOf(Notify);
         self.data.hwnd = hwnd;
         self.data.id = 1;
@@ -175,7 +114,7 @@ pub const Tray = struct {
     pub fn remove(self: *Tray) void {
         if (self.added) { self.data.flags = 0; _ = Shell_NotifyIconW(2,&self.data); }
         if (self.inactive != null) _ = DestroyIcon(self.inactive);
-        if (self.owned and self.active != null) _ = DestroyIcon(self.active);
+        if (self.active != null) _ = DestroyIcon(self.active);
         self.* = .{};
     }
     pub fn refresh(self: *Tray, s: cfg.Settings, paused: bool, display: bool) void {
@@ -249,8 +188,6 @@ fn buildMenu(s: cfg.Settings, paused: bool, display: bool, dialog_open: bool) H 
 
 test "tray ABI" {
     try std.testing.expectEqual(@as(usize,976),@sizeOf(Notify));
-    try std.testing.expectEqual(@as(usize,124),@sizeOf(BitmapHeader));
-    try std.testing.expectEqual(@as(usize,32),@sizeOf(IconInfo));
 }
 
 test "tray refresh avoids redundant shell updates and retains independent icon and tooltip changes" {

@@ -7,6 +7,11 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## 3.0.3
+
+- Transparent golden Awake Sun tray icon and transparent gray disabled variant; preserve the canonical app/file icon.
+- Explicit dialog icons and final-executable Windows Shell extraction checks on a fresh file path, including small/large icon rendering and both tray states.
+
 ## 3.0.2
 
 - New canonical Awake Sun icon for the executable, tray and dialogs, with ten Windows icon sizes and macOS raster assets for future integration.

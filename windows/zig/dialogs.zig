@@ -178,7 +178,16 @@ fn link(hwnd: H, id: i32, url: [:0]const u16, label: [:0]const u16, suffix: [:0]
     t.add(w("</a>"));
     _ = a.SetDlgItemTextW(hwnd, id, t.slice().ptr);
 }
+extern "kernel32" fn GetModuleHandleW(?a.Wide) callconv(.c) H;
+extern "user32" fn LoadImageW(H, a.ResourceName, u32, i32, i32, u32) callconv(.c) H;
+extern "user32" fn GetSystemMetrics(i32) callconv(.c) i32;
 fn init(hwnd: H, state: *State) void {
+    const module = GetModuleHandleW(null);
+    for ([_]usize{0,1}) |kind| {
+        const small = kind == 0;
+        const icon = LoadImageW(module,a.resource(101),1,GetSystemMetrics(if (small) 49 else 11),GetSystemMetrics(if (small) 50 else 12),0x8000);
+        if (icon != null) _ = a.SendMessageW(hwnd,0x80,kind,@bitCast(@intFromPtr(icon)));
+    }
     const lang = state.settings.language;
     switch (state.kind) {
         .settings => initSettings(hwnd, state),

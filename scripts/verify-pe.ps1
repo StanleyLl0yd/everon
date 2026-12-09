@@ -39,9 +39,9 @@ public static class EveronResourceProbe {
         Marshal.Copy(ptr,bytes,0,bytes.Length);
         return bytes;
     }
-    public static int[] VerifyIconGroup(IntPtr module, byte[] ico) {
-        int[] sizes = {16,20,24,32,40,48,64,96,128,256};
-        byte[] group = ReadResource(module,14,101);
+    public static int[] VerifyIconGroup(IntPtr module, byte[] ico, int groupId, bool tray) {
+        int[] sizes = tray ? new int[]{16,20,24,32,40,48,64,96} : new int[]{16,20,24,32,40,48,64,96,128,256};
+        byte[] group = ReadResource(module,14,groupId);
         int count = sizes.Length;
         if (ico.Length < 6 + 16 * count || group.Length != 6 + 14 * count ||
             BitConverter.ToUInt16(ico,0) != 0 || BitConverter.ToUInt16(ico,2) != 1 ||
@@ -61,6 +61,25 @@ public static class EveronResourceProbe {
                 BitConverter.ToInt32(ico,offset+4)!=dim || BitConverter.ToInt32(ico,offset+8)!=dim*2 ||
                 BitConverter.ToUInt16(ico,offset+14)!=32))
                 throw new InvalidOperationException("Small icons must use 32-bit DIB resources");
+            if (tray) {
+                int visible=0, transparent=0;
+                for (int k=0;k<dim*dim;k++) {
+                    int at=offset+40+4*k;
+                    if (ico[at+3]==0) transparent++;
+                    else {
+                        visible++;
+                        if (groupId==106 && !(ico[at+2]>ico[at+1] && ico[at+1]>ico[at]))
+                            throw new InvalidOperationException("Unexpected tray symbol color");
+                        if (groupId==107 && !(ico[at]==ico[at+1] && ico[at+1]==ico[at+2]))
+                            throw new InvalidOperationException("Unexpected disabled tray symbol color");
+                    }
+                }
+                if (visible<8 || transparent<dim*dim/3 ||
+                    ico[offset+43]!=0 || ico[offset+40+4*(dim-1)+3]!=0 ||
+                    ico[offset+40+4*(dim*(dim-1))+3]!=0 ||
+                    ico[offset+40+4*(dim*dim-1)+3]!=0)
+                    throw new InvalidOperationException("Tray background is not transparent");
+            }
             int match=-1;
             for (int j=0;j<count;j++) {
                 int g=6+14*j;
@@ -80,6 +99,91 @@ public static class EveronResourceProbe {
                 if (frame[j]!=ico[offset+j]) throw new InvalidOperationException("Embedded icon artwork differs from ICO at " + dim);
         }
         return sizes;
+    }
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern IntPtr LoadImageW(IntPtr instance, IntPtr name, uint type, int cx, int cy, uint flags);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, EntryPoint="LoadImageW")]
+    private static extern IntPtr LoadIconFile(IntPtr instance, string name, uint type, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("shell32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern uint ExtractIconExW(string path, int index, out IntPtr large, out IntPtr small, uint count);
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    private struct FileInfo {
+        public IntPtr Icon; public int Index; public uint Attributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string DisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=80)] public string TypeName;
+    }
+    [DllImport("shell32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern IntPtr SHGetFileInfoW(string path, uint attributes, out FileInfo info, uint size, uint flags);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapHeader {
+        public uint Size; public int Width, Height; public ushort Planes, Bits;
+        public uint Compression, ImageSize; public int Xppm,Yppm; public uint Used,Important;
+    }
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateDIBSection(IntPtr dc, ref BitmapHeader header,uint usage,out IntPtr pixels,IntPtr section,uint offset);
+    [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc,IntPtr bitmap);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr bitmap);
+    [DllImport("user32.dll")] private static extern bool DrawIconEx(IntPtr dc,int x,int y,IntPtr icon,int cx,int cy,uint step,IntPtr brush,uint flags);
+    private static byte[] Render(IntPtr icon,int n,byte background) {
+        if (icon==IntPtr.Zero) throw new InvalidOperationException("Icon loading failed");
+        var dc=CreateCompatibleDC(IntPtr.Zero);
+        if (dc==IntPtr.Zero) throw new InvalidOperationException("CreateCompatibleDC failed");
+        IntPtr bitmap=IntPtr.Zero, old=IntPtr.Zero;
+        try {
+            var header=new BitmapHeader{Size=40,Width=n,Height=-n,Planes=1,Bits=32};
+            IntPtr pixels;
+            bitmap=CreateDIBSection(dc,ref header,0,out pixels,IntPtr.Zero,0);
+            if (bitmap==IntPtr.Zero || pixels==IntPtr.Zero) throw new InvalidOperationException("CreateDIBSection failed");
+            old=SelectObject(dc,bitmap);
+            if (old==IntPtr.Zero || old==new IntPtr(-1)) throw new InvalidOperationException("SelectObject failed");
+            var bytes=new byte[n*n*4]; for(int i=0;i<bytes.Length;i+=4){bytes[i]=bytes[i+1]=bytes[i+2]=background;bytes[i+3]=255;}
+            Marshal.Copy(bytes,0,pixels,bytes.Length);
+            if (!DrawIconEx(dc,0,0,icon,n,n,0,IntPtr.Zero,3)) throw new InvalidOperationException("DrawIconEx failed");
+            Marshal.Copy(pixels,bytes,0,bytes.Length); return bytes;
+        } finally { if(old!=IntPtr.Zero && old!=new IntPtr(-1)) SelectObject(dc,old); if(bitmap!=IntPtr.Zero) DeleteObject(bitmap); DeleteDC(dc); }
+    }
+    private static void Compare(IntPtr actual,IntPtr expected,int n,string label) {
+        foreach(byte bg in new byte[]{24,240}) {
+            var a=Render(actual,n,bg); var b=Render(expected,n,bg); long diff=0;
+            for(int i=0;i<a.Length;i+=4) for(int j=0;j<3;j++) diff+=Math.Abs((int)a[i+j]-b[i+j]);
+            if (diff>n*n*3L*10) throw new InvalidOperationException("Wrong displayed icon: "+label);
+        }
+    }
+    public static string VerifyShell(string path, string icoPath) {
+        IntPtr large=IntPtr.Zero,small=IntPtr.Zero;
+        try {
+            if(ExtractIconExW(path,0,out large,out small,1)==0) throw new InvalidOperationException("ExtractIconEx failed");
+            foreach(bool isSmall in new bool[]{true,false}) {
+                int n=GetSystemMetrics(isSmall?49:11);
+                IntPtr expected=LoadIconFile(IntPtr.Zero,icoPath,1,n,n,0x10);
+                FileInfo info=new FileInfo();
+                try {
+                    Compare(isSmall?small:large,expected,n,"ExtractIconEx "+n);
+                    if(SHGetFileInfoW(path,0,out info,(uint)Marshal.SizeOf(typeof(FileInfo)),0x100u|(isSmall?1u:0u))==IntPtr.Zero)
+                        throw new InvalidOperationException("SHGetFileInfo failed");
+                    Compare(info.Icon,expected,n,"SHGetFileInfo "+n);
+                } finally { if(expected!=IntPtr.Zero) DestroyIcon(expected); if(info.Icon!=IntPtr.Zero) DestroyIcon(info.Icon); }
+            }
+        } finally { if(large!=IntPtr.Zero) DestroyIcon(large); if(small!=IntPtr.Zero) DestroyIcon(small); }
+        return "PASS";
+    }
+    public static string VerifyTrayLoad(IntPtr module,string activePath,string offPath) {
+        foreach(int n in new int[]{16,20,24,32,40,48,64,96}) foreach(int id in new int[]{106,107}) {
+            IntPtr actual=LoadImageW(module,new IntPtr(id),1,n,n,0);
+            IntPtr expected=LoadIconFile(IntPtr.Zero,id==106?activePath:offPath,1,n,n,0x10);
+            try {
+                Compare(actual,expected,n,"tray "+id+"/"+n);
+                foreach(byte bg in new byte[]{24,240}) {
+                    var bytes=Render(actual,n,bg);
+                    foreach(int k in new int[]{0,n-1,n*(n-1),n*n-1})
+                        for(int j=0;j<3;j++) if(bytes[k*4+j]!=bg) throw new InvalidOperationException("Rendered tray corner not transparent");
+                }
+            } finally { if(actual!=IntPtr.Zero) DestroyIcon(actual); if(expected!=IntPtr.Zero) DestroyIcon(expected); }
+        }
+        return "PASS";
     }
     public static uint Size(IntPtr module, int type, int name) {
         var resource = FindResourceW(module, new IntPtr(name), new IntPtr(type));
@@ -194,11 +298,29 @@ try {
     foreach ($id in 102..105) { $resources["dialog$id"] = [EveronResourceProbe]::Size($module,5,$id) }
     $resources['icon101'] = [EveronResourceProbe]::Size($module,14,101)
     if (0 -in @($resources.Values)) { $failures += "Missing required icon/dialog resource: Everon" }
-    $iconFrames = [EveronResourceProbe]::VerifyIconGroup($module,[IO.File]::ReadAllBytes((Resolve-Path 'src/Everon.ico').Path))
+    $appIco = (Resolve-Path 'src/Everon.ico').Path
+    $trayIco = (Resolve-Path 'src/Everon-tray.ico').Path
+    $offIco = (Resolve-Path 'src/Everon-tray-off.ico').Path
+    $iconFrames = [EveronResourceProbe]::VerifyIconGroup($module,[IO.File]::ReadAllBytes($appIco),101,$false)
+    $trayFrames = [EveronResourceProbe]::VerifyIconGroup($module,[IO.File]::ReadAllBytes($trayIco),106,$true)
+    $trayOffFrames = [EveronResourceProbe]::VerifyIconGroup($module,[IO.File]::ReadAllBytes($offIco),107,$true)
+    $trayIconLoad = [EveronResourceProbe]::VerifyTrayLoad($module,$trayIco,$offIco)
 } finally { [void][EveronResourceProbe]::FreeLibrary($module) }
+# A fresh path avoids pre-existing Explorer icon-cache entries without changing the user cache.
+$iconProbeDir = Join-Path ([IO.Path]::GetTempPath()) ('Everon-icon-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $iconProbeDir | Out-Null
+try {
+    $freshExe = Join-Path $iconProbeDir 'Everon.exe'
+    Copy-Item -LiteralPath $file -Destination $freshExe
+    $shellIcon = [EveronResourceProbe]::VerifyShell($freshExe,$appIco)
+} finally { Remove-Item -LiteralPath $iconProbeDir -Recurse -Force }
 $row = [ordered]@{
     resourceSizes = $resources
     iconFrames = $iconFrames
+    trayFrames = $trayFrames
+    trayOffFrames = $trayOffFrames
+    trayIconLoad = $trayIconLoad
+    shellIcon = $shellIcon
     bytes = $bytes.Length
     sha256 = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
     machine = ('0x{0:X4}' -f $machine)
