@@ -10,4 +10,6 @@ FOUNDATION_EXPORT NSDictionary<NSString *, id> * _Nullable EveronAuthenticateUpd
 FOUNDATION_EXPORT NSDictionary<NSString *, id> * _Nullable EveronAuthenticatePinnedManifest(NSData *data, NSData *signature, NSString *currentVersion);
 FOUNDATION_EXPORT NSString * _Nullable EveronParseLatestRelease(NSData *data);
 
+FOUNDATION_EXPORT BOOL EveronVersionNewer(NSString *candidate, NSString *current);
+
 NS_ASSUME_NONNULL_END

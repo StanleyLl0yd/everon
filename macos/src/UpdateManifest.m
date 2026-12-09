@@ -25,7 +25,7 @@ static NSArray<NSNumber *> *versionParts(NSString *text) {
     }
     return result;
 }
-static BOOL newer(NSString *candidate, NSString *current) {
+BOOL EveronVersionNewer(NSString *candidate, NSString *current) {
     NSArray<NSNumber *> *a = versionParts(candidate), *b = versionParts(current);
     if (!a || !b) return NO;
     for (NSUInteger i = 0; i < 3; i++) {
@@ -89,7 +89,7 @@ BOOL EveronVerifyUpdateSignature(NSData *data, NSData *signature, NSData *modulu
 NSDictionary<NSString *, id> *EveronAuthenticateUpdateManifest(NSData *data, NSData *signature, NSData *modulus, NSString *currentVersion) {
     if (!EveronVerifyUpdateSignature(data, signature, modulus)) return nil;
     NSDictionary *manifest = EveronParseUpdateManifest(data);
-    if (!manifest || !newer(manifest[@"version"], currentVersion)) return nil;
+    if (!manifest || !EveronVersionNewer(manifest[@"version"], currentVersion)) return nil;
     return manifest;
 }
 

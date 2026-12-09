@@ -5,17 +5,29 @@ static const NSUInteger responseLimit = 512 * 1024;
 
 @interface EveronReleaseRequest : NSObject <NSURLSessionDataDelegate>
 @property(nonatomic, strong) NSMutableData *data;
-@property(nonatomic, copy) void (^completion)(NSString * _Nullable);
+@property(nonatomic, copy) void (^completion)(NSData * _Nullable);
+@property(nonatomic) NSUInteger limit;
+@property(nonatomic) BOOL allowAssetRedirect;
+@property(nonatomic) BOOL redirected;
 @property(nonatomic) BOOL accepted;
 @end
+
+BOOL EveronAllowedAssetRedirect(NSURL *url) {
+    if (!url || ![url.scheme isEqualToString:@"https"] || url.user || url.password || url.port || url.fragment || url.path.length < 2) return NO;
+    NSArray<NSString *> *hosts = @[@"release-assets.githubusercontent.com", @"objects.githubusercontent.com", @"github-releases.githubusercontent.com"];
+    return [hosts containsObject:url.host];
+}
 
 @implementation EveronReleaseRequest
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
     willPerformHTTPRedirection:(NSHTTPURLResponse *)response
     newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
-    (void)session; (void)task; (void)response; (void)request;
-    completionHandler(nil);
+    (void)session; (void)task; (void)response;
+    BOOL allowed = self.allowAssetRedirect && !self.redirected &&
+        [request.HTTPMethod isEqualToString:@"GET"] && EveronAllowedAssetRedirect(request.URL);
+    if (allowed) self.redirected = YES;
+    completionHandler(allowed ? request : nil);
 }
 - (void)URLSession:(NSURLSession *)session didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
     completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential * _Nullable))completionHandler {
@@ -34,12 +46,12 @@ static const NSUInteger responseLimit = 512 * 1024;
     (void)session; (void)task;
     self.accepted = [response isKindOfClass:NSHTTPURLResponse.class] &&
         [(NSHTTPURLResponse *)response statusCode] == 200 &&
-        (response.expectedContentLength < 0 || response.expectedContentLength <= (long long)responseLimit);
+        (response.expectedContentLength < 0 || response.expectedContentLength <= (long long)self.limit);
     completionHandler(self.accepted ? NSURLSessionResponseAllow : NSURLSessionResponseCancel);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
     (void)session;
-    if (!self.accepted || data.length > responseLimit - self.data.length) {
+    if (!self.accepted || data.length > self.limit - self.data.length) {
         self.accepted = NO;
         [task cancel];
         return;
@@ -48,18 +60,20 @@ static const NSUInteger responseLimit = 512 * 1024;
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     (void)task;
-    NSString *version = !error && self.accepted ? EveronParseLatestRelease(self.data) : nil;
-    void (^completion)(NSString * _Nullable) = self.completion;
+    NSData *result = !error && self.accepted ? [self.data copy] : nil;
+    void (^completion)(NSData * _Nullable) = self.completion;
     self.completion = nil;
-    if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(version); });
+    if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(result); });
     [session finishTasksAndInvalidate];
 }
 @end
 
-void EveronFetchLatestRelease(void (^completion)(NSString * _Nullable)) {
+static void fetchData(NSURL *url, NSUInteger limit, BOOL asset, void (^completion)(NSData * _Nullable)) {
     EveronReleaseRequest *delegate = [EveronReleaseRequest new];
     delegate.data = [NSMutableData data];
     delegate.completion = completion;
+    delegate.limit = limit;
+    delegate.allowAssetRedirect = asset;
     NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     configuration.timeoutIntervalForRequest = 10;
     configuration.timeoutIntervalForResource = 30;
@@ -68,10 +82,35 @@ void EveronFetchLatestRelease(void (^completion)(NSString * _Nullable)) {
     configuration.HTTPCookieStorage = nil;
     configuration.URLCredentialStorage = nil;
     configuration.HTTPShouldSetCookies = NO;
-    configuration.HTTPAdditionalHeaders = @{@"Accept": @"application/vnd.github+json", @"User-Agent": @"Everon Update"};
+    configuration.HTTPAdditionalHeaders = @{@"Accept": asset ? @"application/octet-stream" : @"application/vnd.github+json", @"User-Agent": @"Everon Update"};
     NSOperationQueue *queue = [NSOperationQueue new];
     queue.maxConcurrentOperationCount = 1;
     NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration delegate:delegate delegateQueue:queue];
-    NSURL *url = [NSURL URLWithString:@"https://api.github.com/repos/StanleyLl0yd/everon/releases/latest"];
     [[session dataTaskWithURL:url] resume];
+}
+
+void EveronFetchLatestRelease(void (^completion)(NSString * _Nullable)) {
+    NSURL *url = [NSURL URLWithString:@"https://api.github.com/repos/StanleyLl0yd/everon/releases/latest"];
+    fetchData(url, responseLimit, NO, ^(NSData * _Nullable data) {
+        completion(data ? EveronParseLatestRelease(data) : nil);
+    });
+}
+
+void EveronFetchVerifiedUpdate(NSString *currentVersion, void (^completion)(NSDictionary<NSString *, id> * _Nullable, BOOL)) {
+    EveronFetchLatestRelease(^(NSString * _Nullable latest) {
+        if (!latest) { completion(nil, NO); return; }
+        if (!EveronVersionNewer(latest, currentVersion)) { completion(nil, YES); return; }
+        NSString *base = [NSString stringWithFormat:@"https://github.com/StanleyLl0yd/everon/releases/download/v%@/", latest];
+        NSURL *metadata = [NSURL URLWithString:[base stringByAppendingString:@"everon-update-v1.txt"]];
+        NSURL *signature = [NSURL URLWithString:[base stringByAppendingString:@"everon-update-v1.sig"]];
+        if (!metadata || !signature) { completion(nil, NO); return; }
+        fetchData(metadata, 1024, YES, ^(NSData * _Nullable data) {
+            if (!data) { completion(nil, NO); return; }
+            fetchData(signature, 384, YES, ^(NSData * _Nullable signedData) {
+                NSDictionary *manifest = signedData ? EveronAuthenticatePinnedManifest(data, signedData, currentVersion) : nil;
+                BOOL valid = manifest && [manifest[@"version"] isEqualToString:latest];
+                completion(valid ? manifest : nil, valid);
+            });
+        });
+    });
 }

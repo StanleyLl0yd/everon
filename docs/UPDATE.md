@@ -25,7 +25,7 @@ Automatic update checks are enabled by default on all platforms, once per 24 hou
 
 ## Release discovery
 
-The native check uses the fixed public GitHub latest-release API with HTTPS certificate validation, no redirects, no authentication/cookies, bounded response (512 KiB) and request/resource timeouts. Ignore supplied URLs and reject non-stable tags, drafts and prereleases. The result is informational until its exact signed manifest is authenticated; it cannot authorize a download or install. Native backends are implemented in `windows/zig/update_check.zig` and `macos/src/UpdateCheck.m`; UI and trusted payload transport remain separate implementation work. The Linux signing self-test is a Build gate.
+The native check uses the fixed public GitHub latest-release API with HTTPS certificate validation, no redirects, no authentication/cookies, bounded response (512 KiB) and request/resource timeouts. Ignore supplied URLs and reject non-stable tags, drafts and prereleases. For a newer numeric version, request only the fixed GitHub release paths for the manifest and signature, accept at most one HTTPS redirect to an exact allowlisted GitHub asset host, enforce 1024/384-byte bounds, authenticate the manifest with the embedded key and require equality with the discovered stable tag. Native backends return only verified newer manifests; unsigned or unconfigured responses fail closed. UI scheduling and executable/ZIP payload transport remain separate implementation work. The Linux signing self-test is a Build gate.
 
 ## Native replacement
 
