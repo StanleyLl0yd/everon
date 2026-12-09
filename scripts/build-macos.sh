@@ -28,6 +28,10 @@ cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 codesign --force --sign - "$app"
 codesign --verify --strict --verbose=2 "$app"
 codesign -dv --verbose=4 "$app" 2>&1 | grep 'Signature=adhoc'
+if "$binary" --everon-update-helper-v1; then
+    echo "Unbound update helper unexpectedly accepted" >&2
+    exit 1
+fi
 if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${RUNNER_OS:-}" == macOS ]]; then
     bash scripts/test-macos-lifecycle.sh "$app"
 fi

@@ -299,7 +299,7 @@ BOOL EveronExtractUpdateBundle(NSData *data, NSString *version, NSURL *privateRo
     return ok && validateBundle(privateRoot, version);
 }
 
-static BOOL preserveQuarantine(NSURL *original, NSURL *candidate) {
+BOOL EveronPreserveUpdateQuarantine(NSURL *original, NSURL *candidate) {
     const char *name = "com.apple.quarantine";
     ssize_t size = getxattr(original.fileSystemRepresentation, name, NULL, 0, 0, XATTR_NOFOLLOW);
     if (size < 0) return errno == ENOATTR;
@@ -344,7 +344,7 @@ NSURL *EveronStageUpdate(NSDictionary<NSString *, id> *offer, NSData *data, NSSt
     ok = storedManifest && [storedManifest isEqual:verified] &&
         EveronMatchesUpdateAsset(storedArchive, [storedAsset[@"size"] unsignedIntegerValue], storedAsset[@"sha256"]) &&
         EveronExtractUpdateBundle(storedArchive, storedManifest[@"version"], root) &&
-        preserveQuarantine(original, [root URLByAppendingPathComponent:@"Everon.app" isDirectory:YES]);
+        EveronPreserveUpdateQuarantine(original, [root URLByAppendingPathComponent:@"Everon.app" isDirectory:YES]);
     if (!ok) { [NSFileManager.defaultManager removeItemAtURL:root error:NULL]; return nil; }
     return root;
 }

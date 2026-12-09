@@ -30,4 +30,7 @@ typedef NS_ENUM(NSInteger, EveronBundleSwapResult) {
 FOUNDATION_EXPORT EveronBundleSwapResult EveronSwapUpdateBundles(int parentFD, const char *originalName,
                                                                 int stageFD, int originalFD, int candidateFD);
 
+// Preserve the original bundle quarantine without weakening Gatekeeper.
+FOUNDATION_EXPORT BOOL EveronPreserveUpdateQuarantine(NSURL *original, NSURL *candidate);
+
 NS_ASSUME_NONNULL_END

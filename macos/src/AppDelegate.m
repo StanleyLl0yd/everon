@@ -7,6 +7,7 @@
 #import "UpdateCheck.h"
 #import "UpdateManifest.h"
 #import "UpdateSchedule.h"
+#import "UpdateInstall.h"
 #import <IOKit/ps/IOPowerSources.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 
@@ -222,6 +223,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     if (self.powerSource) CFRunLoopAddSource(CFRunLoopGetMain(), self.powerSource, kCFRunLoopCommonModes);
     [self refreshRuntime];
     [self restoreUpdates];
+    if (self.statusItem.button) EveronAcknowledgeUpdateReady();
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {

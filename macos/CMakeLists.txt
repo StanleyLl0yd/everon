@@ -32,6 +32,7 @@ add_executable(Everon MACOSX_BUNDLE
     src/UpdateCheck.m
     src/UpdateSchedule.m
     src/UpdateStage.m
+    src/UpdateInstall.m
 )
 
 target_include_directories(Everon PRIVATE src)
