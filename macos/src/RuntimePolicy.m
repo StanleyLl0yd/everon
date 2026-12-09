@@ -1,5 +1,6 @@
 #import "RuntimePolicy.h"
 #import <mach/mach_time.h>
+#include <math.h>
 
 EveronPowerDecision EveronDecidePower(BOOL enabled, BOOL display, BOOL respectSaver, BOOL allowBattery, BOOL battery, BOOL lowPower) {
     BOOL paused = enabled && respectSaver && lowPower;
@@ -19,7 +20,7 @@ NSDate *EveronNextTime(NSCalendar *calendar, NSDate *now, NSInteger hour, NSInte
 }
 NSTimeInterval EveronRemaining(NSDate *end, NSTimeInterval durationDeadline, NSDate *now, NSTimeInterval continuousNow) {
     if (!end) return -1;
-    return MAX(0, durationDeadline > 0 ? durationDeadline - continuousNow : [end timeIntervalSinceDate:now]);
+    return fmax(0.0, durationDeadline > 0 ? durationDeadline - continuousNow : [end timeIntervalSinceDate:now]);
 }
 BOOL EveronParseInteger(NSString *text, NSInteger minimum, NSInteger maximum, NSInteger *value) {
     NSScanner *scanner = [NSScanner scannerWithString:text];

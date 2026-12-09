@@ -297,7 +297,7 @@ static void PowerSourceChanged(void *context) {
     [self.tickTimer invalidate];
     self.tickTimer = nil;
     if (self.timerEnd || self.powerFailed || (self.enabled && !self.powerSource)) {
-        NSTimeInterval delay = self.timerEnd ? MAX(0.01, MIN(60, [self remaining])) : 30;
+        NSTimeInterval delay = self.timerEnd ? fmax(0.01, fmin(60.0, [self remaining])) : 30;
         self.tickTimer = [NSTimer timerWithTimeInterval:delay target:self selector:@selector(tick:) userInfo:nil repeats:NO];
         [NSRunLoop.mainRunLoop addTimer:self.tickTimer forMode:NSRunLoopCommonModes];
     }
@@ -353,6 +353,7 @@ static void PowerSourceChanged(void *context) {
 }
 
 - (void)startQuickTimer:(NSMenuItem *)sender {
+    if (self.dialogOpen) return;
     [self startTimerForMinutes:sender.tag];
 }
 
@@ -511,7 +512,8 @@ static void PowerSourceChanged(void *context) {
     NSDateComponents *selectedTime = [NSDateComponents new];
     selectedTime.year=2001; selectedTime.month=1; selectedTime.day=15;
     selectedTime.hour=[defaults integerForKey:@"TimerHour"]; selectedTime.minute=[defaults integerForKey:@"TimerMinute"];
-    until.dateValue = [NSCalendar.currentCalendar dateFromComponents:selectedTime] ?: NSDate.date;
+    NSDate *pickerDate = [NSCalendar.currentCalendar dateFromComponents:selectedTime];
+    until.dateValue = pickerDate ? pickerDate : NSDate.date;
 
     NSPopUpButton *keyPress = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     [keyPress addItemsWithTitles:@[[Localization string:@"common_off"], @"F15", @"F16", @"F17"]];
