@@ -36,3 +36,5 @@ macOS: bounded URLSession with redirect validation, stage in same-volume item re
 ## Acceptance
 
 Real successful replacement/restart and failure recovery on each platform (including ARM64 within existing scoped Shell test limitations); negative signatures, hashes, sizes, versions, architecture, extraction paths and redirects; interrupted/locked/read-only installs; settings/timer/login preservation; six locales; first launch, due/not-due, restart, sleep/resume, clock adjustment, offline, disabled automatic checks, manual reset of interval, concurrent check coalescing, and notification deduplication. Existing security and release gates unchanged. Production updater is not enabled until trusted release signing and real replacement tests pass.
+
+The discovery result retains the exact signed envelope (manifest bytes and signature), not only the parsed fields. Native payload download reauthenticates it against the pinned source key and current version before selecting the fixed architecture-specific URL. The installation boundary must do the same against the actual staged payload.

@@ -96,7 +96,7 @@ const key_errors = blk: {
     w("Falló el envío periódico de la tecla. Everon seguirá evitando la suspensión sin pulsaciones simuladas."),
     };
 };
-const UpdateResult = union(enum) { failure, current, available: manifest.Manifest };
+const UpdateResult = union(enum) { failure, current, available: update.Offer };
 var update_result: UpdateResult = .failure;
 fn updateWorker(hwnd: ?*anyopaque) callconv(.c) u32 {
     const current = manifest.parseVersion(l.version) catch unreachable;
@@ -195,7 +195,12 @@ const App = struct {
         switch (result) {
             .failure => if (manual) { text.add(l.get(self.settings.language,.UpdateFailed)); },
             .current => if (manual) { text.add(l.get(self.settings.language,.UpdateCurrent)); },
-            .available => |available| {
+            .available => |signed_offer| {
+                const available = signed_offer.authenticate(manifest.parseVersion(l.version) catch unreachable) catch {
+                    self.armUpdateCheck();
+                    if (manual) self.notify(.UpdateFailed);
+                    return;
+                };
                 const code = versionCode(available.version);
                 if (manual or (self.settings.auto_update and code > self.update_history.last_notified)) {
                     text.add(l.get(self.settings.language,.UpdateAvailable));

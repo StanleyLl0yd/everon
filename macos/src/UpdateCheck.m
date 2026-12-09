@@ -112,7 +112,12 @@ void EveronFetchVerifiedUpdate(NSString *currentVersion, void (^completion)(NSDi
             fetchData(signature, 384, YES, ^(NSData * _Nullable signedData) {
                 NSDictionary *manifest = signedData ? EveronAuthenticatePinnedManifest(data, signedData, currentVersion) : nil;
                 BOOL valid = manifest && [manifest[@"version"] isEqualToString:latest];
-                completion(valid ? manifest : nil, valid);
+                if (valid) {
+                    NSMutableDictionary *offer = [manifest mutableCopy];
+                    offer[@"manifestBytes"] = data;
+                    offer[@"signatureBytes"] = signedData;
+                    completion([offer copy], YES);
+                } else completion(nil, NO);
             });
         });
     });
@@ -130,11 +135,13 @@ BOOL EveronMatchesUpdateAsset(NSData *data, NSUInteger expectedSize, NSString *e
     return YES;
 }
 
-NSURLSessionDataTask *EveronDownloadVerifiedUpdate(NSDictionary<NSString *, id> *offer, void (^completion)(NSData * _Nullable)) {
-    // The offer comes from EveronFetchVerifiedUpdate; replacement must
-    // independently reauthenticate signed metadata and staged bytes.
-    NSString *version = offer[@"version"];
-    NSDictionary *asset = offer[@"assets"][@"macos-universal"];
+NSURLSessionDataTask *EveronDownloadVerifiedUpdate(NSDictionary<NSString *, id> *offer, NSString *currentVersion, void (^completion)(NSData * _Nullable)) {
+    // Authenticate the original envelope again before constructing a payload URL.
+    id manifestBytes = offer[@"manifestBytes"], signatureBytes = offer[@"signatureBytes"];
+    NSDictionary *verified = [manifestBytes isKindOfClass:NSData.class] && [signatureBytes isKindOfClass:NSData.class] ?
+        EveronAuthenticatePinnedManifest(manifestBytes, signatureBytes, currentVersion) : nil;
+    NSString *version = verified[@"version"];
+    NSDictionary *asset = verified[@"assets"][@"macos-universal"];
     NSNumber *size = asset[@"size"];
     NSString *digest = asset[@"sha256"];
     if (![version isKindOfClass:NSString.class] || !EveronVersionNewer(version, @"0.0.0") ||

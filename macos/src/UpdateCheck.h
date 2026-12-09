@@ -13,7 +13,7 @@ FOUNDATION_EXPORT BOOL EveronAllowedAssetRedirect(NSURL *url);
 
 // Caller may cancel the native task. No unverified payload is returned.
 // This only verifies downloaded archive bytes, not bundle extraction or installation.
-FOUNDATION_EXPORT NSURLSessionDataTask * _Nullable EveronDownloadVerifiedUpdate(NSDictionary<NSString *, id> *offer, void (^completion)(NSData * _Nullable data));
+FOUNDATION_EXPORT NSURLSessionDataTask * _Nullable EveronDownloadVerifiedUpdate(NSDictionary<NSString *, id> *offer, NSString *currentVersion, void (^completion)(NSData * _Nullable data));
 FOUNDATION_EXPORT BOOL EveronMatchesUpdateAsset(NSData *data, NSUInteger expectedSize, NSString *expectedDigest);
 
 NS_ASSUME_NONNULL_END

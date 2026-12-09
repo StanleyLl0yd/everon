@@ -111,7 +111,18 @@ fn assetPath(version: protocol.Version, name: [:0]const u16) a.Text {
     path.add(name);
     return path;
 }
-pub fn fetchVerified(current: protocol.Version) !?protocol.Manifest {
+// Carry the exact signed envelope, not just parsed metadata. The replacement
+// boundary must authenticate the same bytes again, independently of discovery.
+pub const Offer = struct {
+    manifest_bytes: [1024]u8 = @splat(0),
+    manifest_size: u16 = 0,
+    signature: [384]u8 = @splat(0),
+    pub fn authenticate(self: *const Offer, current: protocol.Version) !protocol.Manifest {
+        if (self.manifest_size == 0 or self.manifest_size > self.manifest_bytes.len) return error.InvalidRelease;
+        return protocol.authenticatePinned(self.manifest_bytes[0..self.manifest_size], &self.signature, current);
+    }
+};
+pub fn fetchVerified(current: protocol.Version) !?Offer {
     const latest = try fetchLatest();
     if (!protocol.newer(latest, current)) return null;
     const manifest_path = assetPath(latest, w("everon-update-v1.txt"));
@@ -120,9 +131,12 @@ pub fn fetchVerified(current: protocol.Version) !?protocol.Manifest {
     var signature: [385]u8 = undefined;
     const manifest_size = try receive(w("github.com"), manifest_path.slice().ptr, &manifest, true, false);
     const signature_size = try receive(w("github.com"), signature_path.slice().ptr, &signature, true, false);
-    const result = try protocol.authenticatePinned(manifest[0..manifest_size], signature[0..signature_size], current);
+    if (manifest_size > 1024 or signature_size != 384) return error.InvalidRelease;
+    var offer: Offer = .{ .manifest_size = @intCast(manifest_size), .signature = signature[0..384].* };
+    @memcpy(offer.manifest_bytes[0..manifest_size], manifest[0..manifest_size]);
+    const result = try offer.authenticate(current);
     if (!std.mem.eql(u16, &result.version, &latest)) return error.InvalidRelease;
-    return result;
+    return offer;
 }
 
 pub const Payload = struct {
@@ -134,12 +148,13 @@ pub const Payload = struct {
 
 // Worker-only; caller must use an offer from fetchVerified. The future installer
 // must independently reauthenticate the signed metadata and staged file.
-pub fn fetchPayload(offer: protocol.Manifest, cancel: *const std.atomic.Value(bool)) !Payload {
+pub fn fetchPayload(offer: *const Offer, current: protocol.Version, cancel: *const std.atomic.Value(bool)) !Payload {
+    const verified = try offer.authenticate(current);
     const platform: protocol.Platform = switch (builtin.cpu.arch) { .x86_64 => .windows_x64, .aarch64 => .windows_arm64, else => return error.UnsupportedArchitecture };
-    const asset = offer.assets[@intFromEnum(platform)];
+    const asset = verified.assets[@intFromEnum(platform)];
     if (asset.size == 0 or asset.size > protocol.max_asset_bytes) return error.InvalidRelease;
     const name: [:0]const u16 = if (platform == .windows_arm64) w("Everon-arm64.exe") else w("Everon.exe");
-    const path = assetPath(offer.version,name);
+    const path = assetPath(verified.version,name);
     const storage = try std.heap.page_allocator.alloc(u8,@as(usize,asset.size)+1);
     errdefer std.heap.page_allocator.free(storage);
     const size = try receiveCancellable(w("github.com"),path.slice().ptr,storage,true,false,cancel);
