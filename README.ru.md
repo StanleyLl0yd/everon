@@ -12,6 +12,8 @@ Everon — лёгкая нативная утилита, предотвраща�
 
 [GitHub Releases](https://github.com/StanleyLl0yd/everon/releases)
 
+[Официальная страница приложения](https://stanleyll0yd.github.io/ru/apps/everon/)
+
 ## Возможности Windows
 
 - Предотвращает автоматический сон системы через Windows API `SetThreadExecutionState`.

@@ -12,6 +12,8 @@ A lightweight native utility that prevents automatic system sleep while enabled.
 
 [GitHub Releases](https://github.com/StanleyLl0yd/everon/releases)
 
+[Official product page](https://stanleyll0yd.github.io/en/apps/everon/)
+
 ## Windows features
 
 - Prevents automatic system sleep using the Windows `SetThreadExecutionState` API.
