@@ -6,7 +6,8 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hos
 $expectedArch=if ($Architecture -eq 'arm64') {'Arm64'} else {'X64'}
 if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -cne $expectedArch) { throw 'Native architecture required' }
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$keyPath='HKCU:\Software\Everon'
+$fixtureKeyName='EveronUpdateFixture-'+[Guid]::NewGuid().ToString('N')
+$keyPath='HKCU:\Software\'+$fixtureKeyName
 $runPath='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 if ((Test-Path $keyPath) -or ((Test-Path $runPath) -and 'Everon' -in @((Get-Item $runPath).GetValueNames()))) { throw 'Existing Everon settings or autostart' }
 Add-Type -TypeDefinition @'
@@ -165,6 +166,10 @@ try {
     Copy-Item -LiteralPath (Join-Path $repo 'windows/zig') -Destination (Join-Path $source 'windows/zig') -Recurse
     Copy-Item -LiteralPath (Join-Path $repo 'src') -Destination (Join-Path $source 'src') -Recurse
     Copy-Item -LiteralPath (Join-Path $repo 'assets') -Destination (Join-Path $source 'assets') -Recurse
+    # Only the disposable source copy uses its own settings/history namespace.
+    $settingsPath=Join-Path $source 'windows/zig/settings.zig'
+    $settings=Replace-Once ([IO.File]::ReadAllText($settingsPath)) 'pub const path = w("Software\\Everon");' ('pub const path = w("Software\\'+$fixtureKeyName+'");')
+    Write-Text $settingsPath $settings
     $parameters=$rsa.ExportParameters($false)
     if ($parameters.Modulus.Length -ne 384 -or [Convert]::ToHexString($parameters.Exponent) -cne '010001') { throw 'Wrong ephemeral public key' }
     Write-Text (Join-Path $source 'windows/zig/update_public_key.hex') ([Convert]::ToHexString($parameters.Modulus).ToLowerInvariant()+[char]10)
