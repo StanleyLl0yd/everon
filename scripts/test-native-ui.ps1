@@ -427,7 +427,16 @@ function Test-LanguageAutoStart($process, [IntPtr]$window, [string]$exe) {
     Close-OwnedSettings $process $window $dialog $true
     if ((Get-ItemPropertyValue $key -Name Language) -ne 'en' -or
         'Everon' -in @((Get-Item $run).GetValueNames())) { throw 'Language/autostart restoration failed' }
-    return [ordered]@{ allSixNativeLabels='PASS'; cancel='PASS'; accept='PASS'; quotedPath='PASS'; disable='PASS' }
+    # Simulate an external startup manager editing the Run value while Everon stays open.
+    New-ItemProperty $run -Name Everon -Value ('"' + $exe + '"') -PropertyType String -Force | Out-Null
+    $dialog = Open-OwnedSettings $process $window
+    if (-not [EveronRuntimeProbe]::Checked($dialog,1004,$process.Id)) { throw 'Externally enabled autostart not reflected' }
+    Close-OwnedSettings $process $window $dialog $false
+    Remove-ItemProperty $run -Name Everon
+    $dialog = Open-OwnedSettings $process $window
+    if ([EveronRuntimeProbe]::Checked($dialog,1004,$process.Id)) { throw 'Externally disabled autostart not reflected' }
+    Close-OwnedSettings $process $window $dialog $false
+    return [ordered]@{ allSixNativeLabels='PASS'; cancel='PASS'; accept='PASS'; quotedPath='PASS'; disable='PASS'; externalRefresh='PASS' }
 }
 
 function Wait-OwnedMain($process) {
@@ -671,10 +680,30 @@ function Test-OwnedTrayMenu($process, [IntPtr]$window, $checks) {
     Wait-PersistedExpiry $process
     Wait-Responsive $process $window
     $checks.menuClearsDeadline = 'PASS'
-    Open-OwnedTrayMenu $process $window
-    Invoke-OwnedMenuItem $process $window 'Exit'
-    if (-not $process.WaitForExit(5000) -or $process.ExitCode -ne 0) { throw 'Native Exit menu action failed' }
-    $checks.menuExit = 'PASS'
+    # The settings dialog remains open while the tray toggles the live state.
+    $dialog = Open-OwnedSettings $process $window
+    foreach ($action in @('Enable','Disable')) {
+        if (-not [EveronRuntimeProbe]::OwnWindow($dialog,$process.Id) -or
+            -not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x1007b)) {
+            throw 'Cannot open tray menu while settings are open'
+        }
+        Invoke-OwnedMenuItem $process $dialog $action
+        Wait-EnabledState $process ([int]($action -eq 'Enable'))
+        if (-not [EveronRuntimeProbe]::OwnWindow($dialog,$process.Id)) { throw 'Tray toggle closed settings' }
+    }
+    Close-OwnedSettings $process $window $dialog $true
+    Wait-PersistedExpiry $process
+    $checks.modalMenuToggle = 'PASS'
+    $period = Get-ItemPropertyValue $key -Name PeriodSec
+    $dialog = Open-OwnedSettings $process $window
+    if (-not [EveronRuntimeProbe]::WriteText($dialog,1001,$process.Id,'75')) { throw 'Cannot stage edit before tray exit' }
+    if (-not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x1007b)) {
+        throw 'Cannot open tray menu for modal exit'
+    }
+    Invoke-OwnedMenuItem $process $dialog 'Exit'
+    if (-not $process.WaitForExit(5000) -or $process.ExitCode -ne 0) { throw 'Native Exit with open settings failed' }
+    if ((Get-ItemPropertyValue $key -Name PeriodSec) -ne $period) { throw 'Tray exit committed staged settings' }
+    $checks.modalMenuExit = 'PASS'
 }
 function Test-TrayHotkeyLifecycle([string]$exe) {
     $result = [ordered]@{

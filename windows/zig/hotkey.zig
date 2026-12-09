@@ -6,7 +6,7 @@ pub const Hotkey = struct {
     vk: u32 = 0,
 
     pub fn valid(self: Hotkey) bool {
-        return self.vk > 0 and self.vk <= 0xff and (self.modifiers & ~@as(u32, 0xf)) == 0;
+        return self.vk > 0 and self.vk <= 0xff and (self.modifiers & ~@as(u32, 0xf)) == 0 and !(self.modifiers == 8 and self.vk == 0x13);
     }
 
     pub fn parse(text: []const u16) Hotkey {
@@ -40,6 +40,7 @@ test "hotkey registry round trip and invalid fields" {
     var buffer: [64]u16 = undefined;
     try std.testing.expectEqual(original, Hotkey.parse(original.formatRegistry(&buffer)));
     try std.testing.expect(original.valid());
+    try std.testing.expect(!Hotkey.parse(w("1,8,19")).valid());
     try std.testing.expectEqual(Hotkey{}, Hotkey.parse(w("not-a-hotkey")));
     try std.testing.expect(!Hotkey.parse(w("1,2147483648,69")).valid());
     try std.testing.expect(!Hotkey.parse(w("1,6,256")).valid());

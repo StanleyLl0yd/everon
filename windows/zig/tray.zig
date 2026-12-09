@@ -194,14 +194,15 @@ pub const Tray = struct {
         self.data.info_flags = if (warning) 2 else 1;
         _ = Shell_NotifyIconW(1,&self.data);
     }
-    pub fn menu(self: *Tray, s: cfg.Settings, paused: bool, display: bool) u32 {
-        const menu_handle = buildMenu(s,paused,display) orelse return 0;
+    pub fn menu(self: *Tray, s: cfg.Settings, paused: bool, display: bool, dialog: H) u32 {
+        const owner = dialog orelse self.data.hwnd orelse return 0;
+        const menu_handle = buildMenu(s,paused,display,dialog != null) orelse return 0;
         defer _ = DestroyMenu(menu_handle);
         var point: a.Point = .{ .x=0,.y=0 };
         if (GetCursorPos(&point)==0) return 0;
-        _ = SetForegroundWindow(self.data.hwnd);
-        const command = TrackPopupMenu(menu_handle,0x182,point.x,point.y,0,self.data.hwnd,null);
-        _ = PostMessageW(self.data.hwnd,0,0,0);
+        _ = SetForegroundWindow(owner);
+        const command = TrackPopupMenu(menu_handle,0x182,point.x,point.y,0,owner,null);
+        _ = PostMessageW(owner,0,0,0);
         return if (command > 0) @intCast(command) else 0;
     }
 };
@@ -212,13 +213,18 @@ fn refreshFlags(previous: *const Notify, next: *const Notify) u32 {
     return flags;
 }
 
-fn buildMenu(s: cfg.Settings, paused: bool, display: bool) H {
+fn buildMenu(s: cfg.Settings, paused: bool, display: bool, dialog_open: bool) H {
     const menu_handle = CreatePopupMenu() orelse return null;
     const lang = s.language;
     const t = status(s,paused,display);
     _ = AppendMenuW(menu_handle,1,0,t.slice().ptr);
     _ = AppendMenuW(menu_handle,0x800,0,null);
     _ = AppendMenuW(menu_handle,0,40001,l.get(lang,if (s.enabled) .MenuDisable else .MenuEnable).ptr);
+    if (dialog_open) {
+        _ = AppendMenuW(menu_handle,0x800,0,null);
+        _ = AppendMenuW(menu_handle,0,40004,l.get(lang,.MenuExit).ptr);
+        return menu_handle;
+    }
     if (CreatePopupMenu()) |sub| {
         const ids = [_]l.StringID{.MenuTimer15,.MenuTimer30,.MenuTimer60,.MenuTimer120};
         for ([_]u32{15,30,60,120},0..) |minutes,i| {
@@ -260,7 +266,7 @@ test "native tray menu has all commands and checks only the selected active dura
     var settings: cfg.Settings = .{ .enabled = true, .language = .english, .timer = .{ .mode = .duration, .duration_minutes = 30 } };
     for ([_]bool{true,false}) |active| {
         settings.enabled = active;
-        const menu_handle = buildMenu(settings,false,false) orelse return error.MenuCreationFailed;
+        const menu_handle = buildMenu(settings,false,false,false) orelse return error.MenuCreationFailed;
         defer _ = DestroyMenu(menu_handle);
         try std.testing.expectEqual(@as(i32,9),GetMenuItemCount(menu_handle));
         try std.testing.expectEqual(@as(u32,40001),GetMenuItemID(menu_handle,2));
@@ -287,4 +293,13 @@ test "tray tooltip copy preserves termination and does not split a surrogate pai
     try std.testing.expectEqualSlices(u16,&[_]u16{'A','B',0,0},&tip);
     copy(&tip,w("abc"));
     try std.testing.expectEqualSlices(u16,&[_]u16{'a','b','c',0},&tip);
+}
+
+test "modal tray menu keeps only toggle and exit actions" {
+    const settings: cfg.Settings = .{};
+    const menu_handle = buildMenu(settings,false,false,true) orelse return error.MenuCreationFailed;
+    defer _ = DestroyMenu(menu_handle);
+    try std.testing.expectEqual(@as(i32,5),GetMenuItemCount(menu_handle));
+    try std.testing.expectEqual(@as(u32,40001),GetMenuItemID(menu_handle,2));
+    try std.testing.expectEqual(@as(u32,40004),GetMenuItemID(menu_handle,4));
 }

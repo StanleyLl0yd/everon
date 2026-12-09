@@ -102,6 +102,8 @@ const App = struct {
     ac: H = null,
     saver: H = null,
     modal: bool = false,
+    menu_open: bool = false,
+    exit_pending: bool = false,
     closing: bool = false,
     ready: bool = false,
     key_due: u64 = 0,
@@ -205,6 +207,11 @@ const App = struct {
         self.save();
         if (self.settings.notify_toggle) self.notify(if (self.settings.enabled) .NotifyEnabled else .NotifyDisabled);
     }
+    fn finishDialog(self: *App) bool {
+        self.modal = false;
+        if (self.exit_pending and !self.closing) _ = DestroyWindow(self.hwnd);
+        return self.exit_pending or self.closing;
+    }
     fn quick(self: *App, minutes: ?u32, until: bool) void {
         if (self.modal) return;
         var staged = self.settings;
@@ -214,8 +221,7 @@ const App = struct {
         } else {
             self.modal = true;
             const accepted = dialogs.quick(self.instance,self.hwnd,&staged,until);
-            self.modal = false;
-            if (!accepted or self.closing) return;
+            if (self.finishDialog() or !accepted) return;
         }
         const was = self.settings.enabled;
         self.settings.timer = staged.timer;
@@ -227,14 +233,14 @@ const App = struct {
         if (!was and self.settings.enabled and self.settings.notify_toggle) self.notify(.NotifyEnabled);
     }
     fn showSettings(self: *App) void {
-        if (self.modal or self.closing) return;
+        if (self.closing or self.menu_open) return;
+        if (self.modal) { dialogs.activate(); return; }
         self.settings.auto_start = cfg.autoStartEnabled();
         const original = self.settings;
         var staged = original;
         self.modal = true;
         const accepted = dialogs.showSettings(self.instance,self.hwnd,&staged);
-        self.modal = false;
-        if (!accepted or self.closing) return;
+        if (self.finishDialog() or !accepted) return;
         // A nested modal message loop can expire or toggle the live timer.
         const changed_timer = original.timer.mode != staged.timer.mode or original.timer.duration_minutes != staged.timer.duration_minutes or original.timer.until_time.hour != staged.timer.until_time.hour or original.timer.until_time.minute != staged.timer.until_time.minute;
         staged.enabled = self.settings.enabled;
@@ -265,9 +271,13 @@ const App = struct {
                 if (self.modal) return;
                 self.modal = true;
                 dialogs.about(self.instance,self.hwnd,self.settings.language);
-                self.modal = false;
+                _ = self.finishDialog();
             },
-            40004 => { if (!self.modal) _ = DestroyWindow(self.hwnd); },
+            40004 => {
+                if (self.modal) {
+                    if (dialogs.cancelActive()) self.exit_pending = true else dialogs.activate();
+                } else _ = DestroyWindow(self.hwnd);
+            },
             40005 => self.quick(15,false),
             40006 => self.quick(30,false),
             40007 => self.quick(60,false),
@@ -331,16 +341,19 @@ fn proc(hwnd: H,msg: u32,wp: usize,lp: isize) callconv(.c) isize {
             if (app.expire()) app.apply(true) else app.refresh();
             const event = a.low(@bitCast(lp));
             if (event == wm_contextmenu) {
-                if (!app.modal) {
-                    app.modal = true;
-                    const selected = app.tray.menu(app.settings,app.paused,app.power.display);
-                    app.modal = false;
+                if (!app.menu_open) {
+                    const owner = if (app.modal) dialogs.menuOwner() else null;
+                    if (app.modal and owner == null) { dialogs.activate(); return 0; }
+                    app.menu_open = true;
+                    const selected = app.tray.menu(app.settings,app.paused,app.power.display,owner);
+                    app.menu_open = false;
                     if (!app.closing) app.command(selected);
                 }
             } else if (event == nin_select or event == nin_keyselect) app.showSettings();
             return 0;
         },
         show_message => { app.showSettings(); return 0; },
+        0x10 => { if (!app.menu_open) app.command(40004); return 0; },
         0x312 => { if (wp == 1 and app.hotkey_registered) app.toggle(); return 0; },
         wm_timer => { app.timer(wp); return 0; },
         wm_powerbroadcast => {

@@ -14,7 +14,6 @@ const keys = [_]Key{
     .{ .label = w("Ctrl+Alt+E"), .mods = 3, .vk = 'E' },
     .{ .label = w("Alt+F12"), .mods = 1, .vk = 0x7b },
     .{ .label = w("Ctrl+Shift+F12"), .mods = 6, .vk = 0x7b },
-    .{ .label = w("Win+Pause"), .mods = 8, .vk = 0x13 },
 };
 const State = struct {
     settings: cfg.Settings,
@@ -212,6 +211,25 @@ fn init(hwnd: H, state: *State) void {
 }
 // A single modal dialog is owned by the GUI thread.
 var active_state: ?*State = null;
+extern "user32" fn SetForegroundWindow(H) callconv(.c) i32;
+extern "user32" fn GetLastActivePopup(H) callconv(.c) H;
+extern "user32" fn IsWindowEnabled(H) callconv(.c) i32;
+
+pub fn menuOwner() H {
+    const state = active_state orelse return null;
+    if (state.hwnd == null or IsWindowEnabled(state.hwnd) == 0) return null;
+    return state.hwnd;
+}
+pub fn activate() void {
+    const state = active_state orelse return;
+    if (state.hwnd) |hwnd| {
+        _ = SetForegroundWindow(GetLastActivePopup(hwnd) orelse hwnd);
+    }
+}
+pub fn cancelActive() bool {
+    const hwnd = menuOwner() orelse return false;
+    return a.EndDialog(hwnd, 2) != 0;
+}
 fn runDialog(instance: H, id: u16, state: *State) isize {
     if (active_state != null) return -1;
     active_state = state;
