@@ -39,3 +39,8 @@
 "about_tagline" = "Mantieni il Mac sveglio";
 "about_website" = "Sito dell'applicazione";
 "about_privacy" = "Informativa sulla privacy";
+"status_paused" = "In pausa in modalità risparmio energetico";
+"settings_respect_saver" = "Rispetta il risparmio energetico";
+"settings_display_battery" = "Mantieni lo schermo acceso a batteria";
+"timer_indefinite" = "Indefinitamente";
+"input_permission" = "L’invio di tasti richiede un’autorizzazione macOS.";

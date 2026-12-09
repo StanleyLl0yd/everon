@@ -39,3 +39,8 @@
 "about_tagline" = "Mantén tu Mac despierto";
 "about_website" = "Sitio de la aplicación";
 "about_privacy" = "Política de privacidad";
+"status_paused" = "En pausa en modo de bajo consumo";
+"settings_respect_saver" = "Respetar el modo de bajo consumo";
+"settings_display_battery" = "Mantener la pantalla encendida con batería";
+"timer_indefinite" = "Indefinidamente";
+"input_permission" = "La entrada de teclado requiere permiso de macOS.";

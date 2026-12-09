@@ -39,3 +39,8 @@
 "about_tagline" = "Gardez votre Mac éveillé";
 "about_website" = "Site de l'application";
 "about_privacy" = "Politique de confidentialité";
+"status_paused" = "En pause en mode économie d’énergie";
+"settings_respect_saver" = "Respecter le mode économie d’énergie";
+"settings_display_battery" = "Garder l’écran allumé sur batterie";
+"timer_indefinite" = "Indéfiniment";
+"input_permission" = "La saisie clavier nécessite une autorisation macOS.";

@@ -39,3 +39,8 @@
 "about_tagline" = "Halten Sie Ihren Mac wach";
 "about_website" = "Anwendungswebsite";
 "about_privacy" = "Datenschutzrichtlinie";
+"status_paused" = "Pause im Stromsparmodus";
+"settings_respect_saver" = "Stromsparmodus berücksichtigen";
+"settings_display_battery" = "Bildschirm im Akkubetrieb eingeschaltet lassen";
+"timer_indefinite" = "Unbegrenzt";
+"input_permission" = "Tastatureingaben benötigen eine macOS-Berechtigung.";

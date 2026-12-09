@@ -39,3 +39,8 @@
 "about_tagline" = "Не дать Mac уснуть";
 "about_website" = "Сайт приложения";
 "about_privacy" = "Политика конфиденциальности";
+"status_paused" = "Пауза в режиме энергосбережения";
+"settings_respect_saver" = "Учитывать режим энергосбережения";
+"settings_display_battery" = "Не выключать экран при работе от батареи";
+"timer_indefinite" = "Бессрочно";
+"input_permission" = "Для нажатий клавиш требуется разрешение macOS.";

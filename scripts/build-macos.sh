@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cmake -S macos -B build-macos -DCMAKE_BUILD_TYPE=Release '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DEVERON_WARNINGS_AS_ERRORS=ON
+cmake --build build-macos --config Release --parallel
+ctest --test-dir build-macos --output-on-failure -C Release
+app="build-macos/Everon.app"
+binary="$app/Contents/MacOS/Everon"
+archs=$(lipo -archs "$binary")
+[[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]]
+plutil -lint "$app/Contents/Info.plist"
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == "io.github.stanleyll0yd.everon" ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")" == "Everon.icns" ]]
+major=$(awk '$2=="VER_MAJOR"{print $3}' src/Version.h)
+minor=$(awk '$2=="VER_MINOR"{print $3}' src/Version.h)
+patch=$(awk '$2=="VER_PATCH"{print $3}' src/Version.h)
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" == "$major.$minor.$patch" ]]
+cmp assets/Everon.icns "$app/Contents/Resources/Everon.icns"
+for icon in Everon-menu.png Everon-menu-off.png; do
+    cmp "macos/resources/$icon" "$app/Contents/Resources/$icon"
+    sips -g pixelWidth -g pixelHeight "$app/Contents/Resources/$icon"
+done
+for lang in en ru fr de it es; do
+    plutil -lint "$app/Contents/Resources/$lang.lproj/Localizable.strings"
+    diff <(sed -n 's/^"\([^"]*\)".*/\1/p' macos/resources/en.lproj/Localizable.strings | sort) <(sed -n 's/^"\([^"]*\)".*/\1/p' "$app/Contents/Resources/$lang.lproj/Localizable.strings" | sort)
+done
+# Ad-hoc signing satisfies the native loader without requiring a paid Developer ID.
+codesign --force --sign - "$app"
+codesign --verify --strict --verbose=2 "$app"
+codesign -dv --verbose=4 "$app" 2>&1 | grep 'Signature=adhoc'
+mkdir -p build-macos/release
+ditto -c -k --keepParent "$app" build-macos/release/Everon-macOS-universal.zip
+(cd build-macos/release && shasum -a 256 Everon-macOS-universal.zip > Everon-macOS-universal.zip.sha256)
