@@ -40,7 +40,7 @@ jobs:
             throw "Releases must be dispatched from the default branch"
           }
           if ($env:EXPECTED_SHA -and ($env:EXPECTED_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:EXPECTED_SHA -cne $env:GITHUB_SHA)) {
-            throw 'Approved release commit does not match dispatched main commit'
+            throw 'Requested release commit does not match dispatched main commit'
           }
 
       - name: Checkout
@@ -72,7 +72,7 @@ jobs:
 
           $tag = "v$version"
           if ($env:EXPECTED_SHA -and (Get-Content ".github/release-request" -Raw).Trim() -cne $tag) {
-            throw 'Approved release request does not match source version'
+            throw 'Release request does not match source version'
           }
           $target = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $target -cne $env:GITHUB_SHA) { throw 'Release source mismatch' }

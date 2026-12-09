@@ -487,10 +487,11 @@ The final goal is a codebase containing only the complexity required to implemen
 - Platform-required derivatives may be generated only as raster derivatives of that PNG. Resizing and required raster packaging/container formats such as PNG size variants, ICO, or ICNS are allowed, but the visible artwork must remain unchanged: no cropping, padding, color changes, removed details, or other design edits unless explicitly requested.
 - If an older icon in another format is currently canonical, keep it until the project owner explicitly supplies a replacement PNG as the new app icon. Once supplied, that PNG becomes the canonical source and the asset pipeline should derive required icons from it rather than converting it to a vector source.
 
-## Release approval and publication
+## Autonomous release publication
 
-- Publish a new numbered stable release only after explicit owner approval for that version.
-- After approval, change `.github/release-request` to exactly the approved tag (for example `v3.0.1`) through a normal protected pull request. Never change this file as part of routine development or an unapproved version bump.
+- Publish a numbered stable release as soon as its intended scope is complete and all mandatory checks pass. No separate owner approval or manual dispatch is required.
+- When a version is ready for publication, set `.github/release-request` to exactly its release tag (for example `v3.0.1`) through a normal protected pull request. Never change this file as part of routine development or an incomplete version bump.
 - The Build workflow dispatches Release only on a successful default-branch push that changes the request file and matches the source version. Release checks the expected exact commit and repeats its existing build, tests, payload and publication verification.
 - Existing releases and protected version tags must never be replaced. If a release request is stale or publication fails, inspect the actual state before retrying; do not bypass protections or fabricate a new version.
-- Manual Release dispatch remains supported for an owner-approved release. Do not request or introduce additional long-lived credentials for dispatch.
+- Manual Release dispatch remains supported as a fallback. Do not request or introduce additional long-lived credentials for dispatch.
+- Confirm successful release publication, tag target, executable checksum and required assets before reporting a release as complete. Report actual blockers and unperformed checks.
