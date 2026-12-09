@@ -31,6 +31,7 @@ add_executable(Everon MACOSX_BUNDLE
     src/UpdateManifest.m
     src/UpdateCheck.m
     src/UpdateSchedule.m
+    src/UpdateStage.m
 )
 
 target_include_directories(Everon PRIVATE src)
@@ -49,6 +50,7 @@ target_link_libraries(Everon PRIVATE
     "-framework CoreGraphics"
     "-framework Carbon"
     "-framework Security"
+    archive
 )
 
 set_target_properties(Everon PROPERTIES
@@ -76,9 +78,9 @@ target_link_libraries(EveronStateTests PRIVATE "-framework Foundation" "-framewo
 add_test(NAME NativeState COMMAND EveronStateTests)
 
 
-add_executable(EveronUpdateTests tests/UpdateTests.m src/UpdateManifest.m src/UpdateCheck.m src/UpdateSchedule.m)
+add_executable(EveronUpdateTests tests/UpdateTests.m src/UpdateManifest.m src/UpdateCheck.m src/UpdateSchedule.m src/UpdateStage.m)
 target_include_directories(EveronUpdateTests PRIVATE src)
 target_compile_definitions(EveronUpdateTests PRIVATE EVERON_UPDATE_PUBLIC_MODULUS="${everon_update_key}")
 target_compile_options(EveronUpdateTests PRIVATE -Wall -Wextra -Wpedantic -Werror -fobjc-arc)
-target_link_libraries(EveronUpdateTests PRIVATE "-framework Foundation" "-framework Security")
+target_link_libraries(EveronUpdateTests PRIVATE "-framework Foundation" "-framework Security" archive)
 add_test(NAME NativeUpdateManifest COMMAND EveronUpdateTests)

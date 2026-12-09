@@ -1,8 +1,13 @@
 #import "UpdateManifest.h"
 #import "UpdateCheck.h"
 #import "UpdateSchedule.h"
+#import "UpdateStage.h"
+#include <archive.h>
+#include <archive_entry.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 
 static void check(BOOL condition, const char *name) {
     if (!condition) { fprintf(stderr, "FAIL: %s\n", name); exit(1); }
@@ -19,8 +24,55 @@ static NSData *hex(NSString *text) {
     }
     return data;
 }
-int main(void) {
+static NSURL *privateRoot(void) {
+    NSString *pattern = [NSTemporaryDirectory() stringByAppendingPathComponent:@"everon-archive-test-XXXXXX"];
+    char *buffer = strdup(pattern.fileSystemRepresentation);
+    if (!buffer || !mkdtemp(buffer)) { free(buffer); return nil; }
+    NSURL *root = [NSURL fileURLWithFileSystemRepresentation:buffer isDirectory:YES relativeToURL:nil];
+    free(buffer);
+    return root;
+}
+static NSData *maliciousArchive(const char *path, mode_t kind) {
+    unsigned char buffer[8192];
+    size_t length = 0;
+    struct archive *writer = archive_write_new();
+    if (!writer) return nil;
+    BOOL ok = archive_write_set_format_zip(writer) == ARCHIVE_OK &&
+        archive_write_open_memory(writer,buffer,sizeof(buffer),&length) == ARCHIVE_OK;
+    struct archive_entry *entry = archive_entry_new();
+    if (!entry) ok = NO;
+    if (ok) {
+        archive_entry_set_pathname(entry,path);
+        archive_entry_set_filetype(entry,kind);
+        archive_entry_set_perm(entry,0600);
+        archive_entry_set_size(entry,kind == AE_IFREG ? 1 : 0);
+        if (kind == AE_IFLNK) archive_entry_set_symlink(entry,"../../outside");
+        ok = archive_write_header(writer,entry) == ARCHIVE_OK;
+        if (ok && kind == AE_IFREG) ok = archive_write_data(writer,"x",1) == 1;
+    }
+    if (entry) archive_entry_free(entry);
+    if (archive_write_free(writer) != ARCHIVE_OK) ok = NO;
+    return ok ? [NSData dataWithBytes:buffer length:length] : nil;
+}
+int main(int argc, const char *argv[]) {
     @autoreleasepool {
+        if (argc == 4 && !strcmp(argv[1],"--verify-archive")) {
+            NSData *archive = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:argv[2]]];
+            NSURL *root = privateRoot();
+            BOOL ok = root && EveronExtractUpdateBundle(archive,[NSString stringWithUTF8String:argv[3]],root);
+            if (root) [NSFileManager.defaultManager removeItemAtURL:root error:NULL];
+            check(ok,"real packaged Universal 2 archive extracts and validates");
+            return 0;
+        }
+        check(argc == 1,"test invocation");
+        for (NSArray *fixture in @[@[@"../outside", @(AE_IFREG)], @[@"/tmp/outside", @(AE_IFREG)], @[@"Everon.app/Contents/MacOS/Everon", @(AE_IFLNK)], @[@"Everon.app/Contents/unexpected", @(AE_IFREG)]]) {
+            NSData *archive = maliciousArchive([fixture[0] UTF8String], [fixture[1] unsignedIntValue]);
+            NSURL *root = privateRoot();
+            check(archive && root,"malicious archive fixture");
+            BOOL rejected = !EveronExtractUpdateBundle(archive,@"3.3.1",root);
+            [NSFileManager.defaultManager removeItemAtURL:root error:NULL];
+            check(rejected,"reject unexpected archive entry");
+        }
         NSData *payload = [@"abc" dataUsingEncoding:NSASCIIStringEncoding];
         NSString *digest = @"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         check(EveronMatchesUpdateAsset(payload,3,digest), "exact signed payload bytes");
