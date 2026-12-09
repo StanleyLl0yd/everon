@@ -1,6 +1,7 @@
 const std = @import("std");
 const a = @import("win32.zig");
 const protocol = @import("update_manifest.zig");
+const builtin = @import("builtin");
 const H = a.Handle;
 const w = a.w;
 const max_response = 512 * 1024;
@@ -40,12 +41,20 @@ fn assetRedirect(location: [:0]const u16) ?Redirect {
     return null;
 }
 fn receive(host: a.Wide, path: a.Wide, buffer: []u8, allow_redirect: bool, json: bool) !usize {
+    return receiveCancellable(host,path,buffer,allow_redirect,json,null);
+}
+fn cancelled(flag: ?*const std.atomic.Value(bool)) bool {
+    return if (flag) |value| value.load(.acquire) else false;
+}
+fn receiveCancellable(host: a.Wide, path: a.Wide, buffer: []u8, allow_redirect: bool, json: bool, cancel: ?*const std.atomic.Value(bool)) !usize {
+    if (cancelled(cancel)) return error.Cancelled;
     const session = WinHttpOpen(w("Everon Update"), 4, null, null, 0) orelse return error.Network;
     defer _ = WinHttpCloseHandle(session);
     if (WinHttpSetTimeouts(session, 5000, 10000, 10000, 10000) == 0) return error.Network;
-    return receiveOnSession(session, host, path, buffer, allow_redirect, json, GetTickCount64());
+    return receiveOnSession(session, host, path, buffer, allow_redirect, json, GetTickCount64(),cancel);
 }
-fn receiveOnSession(session: H, host: a.Wide, path: a.Wide, buffer: []u8, allow_redirect: bool, json: bool, start: u64) error{Network,ResponseTooLarge}!usize {
+fn receiveOnSession(session: H, host: a.Wide, path: a.Wide, buffer: []u8, allow_redirect: bool, json: bool, start: u64, cancel: ?*const std.atomic.Value(bool)) error{Network,ResponseTooLarge,Cancelled}!usize {
+    if (cancelled(cancel)) return error.Cancelled;
     if (GetTickCount64() -| start > 30000) return error.Network;
     const connection = WinHttpConnect(session, host, 443, 0) orelse return error.Network;
     defer _ = WinHttpCloseHandle(connection);
@@ -69,11 +78,12 @@ fn receiveOnSession(session: H, host: a.Wide, path: a.Wide, buffer: []u8, allow_
         const length = bytes / 2;
         if (location[length] != 0 or std.mem.indexOfScalar(u16, location[0..length], 0) != null) return error.Network;
         const redirect = assetRedirect(location[0..length :0]) orelse return error.Network;
-        return receiveOnSession(session, redirect.host, redirect.path.ptr, buffer, false, false, start);
+        return receiveOnSession(session, redirect.host, redirect.path.ptr, buffer, false, false, start,cancel);
     }
     if (status != 200 or buffer.len == 0) return error.Network;
     var total: usize = 0;
     while (total < buffer.len) {
+        if (cancelled(cancel)) return error.Cancelled;
         if (GetTickCount64() -| start > 30000) return error.Network;
         var count: u32 = 0;
         if (WinHttpReadData(request, buffer[total..].ptr, @intCast(@min(buffer.len-total, 16384)), &count) == 0) return error.Network;
@@ -115,6 +125,30 @@ pub fn fetchVerified(current: protocol.Version) !?protocol.Manifest {
     return result;
 }
 
+pub const Payload = struct {
+    storage: []u8,
+    size: usize,
+    pub fn bytes(self: Payload) []const u8 { return self.storage[0..self.size]; }
+    pub fn deinit(self: Payload) void { std.heap.page_allocator.free(self.storage); }
+};
+
+// Worker-only; caller must use an offer from fetchVerified. The future installer
+// must independently reauthenticate the signed metadata and staged file.
+pub fn fetchPayload(offer: protocol.Manifest, cancel: *const std.atomic.Value(bool)) !Payload {
+    const platform: protocol.Platform = switch (builtin.cpu.arch) { .x86_64 => .windows_x64, .aarch64 => .windows_arm64, else => return error.UnsupportedArchitecture };
+    const asset = offer.assets[@intFromEnum(platform)];
+    if (asset.size == 0 or asset.size > protocol.max_asset_bytes) return error.InvalidRelease;
+    const name: [:0]const u16 = if (platform == .windows_arm64) w("Everon-arm64.exe") else w("Everon.exe");
+    const path = assetPath(offer.version,name);
+    const storage = try std.heap.page_allocator.alloc(u8,@as(usize,asset.size)+1);
+    errdefer std.heap.page_allocator.free(storage);
+    const size = try receiveCancellable(w("github.com"),path.slice().ptr,storage,true,false,cancel);
+    if (cancelled(cancel)) return error.Cancelled;
+    if (!protocol.matchesAsset(storage[0..size],asset) or !protocol.validWindowsPayload(storage[0..size],platform))
+        return error.InvalidPayload;
+    return .{ .storage = storage, .size = size };
+}
+
 test "release redirects only reach the exact official HTTPS asset hosts" {
     const redirect = assetRedirect(w("https://release-assets.githubusercontent.com/example?key=abc")) orelse return error.InvalidRedirect;
     try std.testing.expectEqualSlices(u16, w("/example?key=abc"), redirect.path);
@@ -131,4 +165,6 @@ test "stable GitHub release discovery is bounded and ignores supplied URLs" {
     // Compile the actual network boundary, without live requests in unit tests.
     const fetch = &fetchVerified;
     std.mem.doNotOptimizeAway(fetch);
+    const payload = &fetchPayload;
+    std.mem.doNotOptimizeAway(payload);
 }

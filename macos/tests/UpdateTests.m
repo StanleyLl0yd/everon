@@ -21,6 +21,12 @@ static NSData *hex(NSString *text) {
 }
 int main(void) {
     @autoreleasepool {
+        NSData *payload = [@"abc" dataUsingEncoding:NSASCIIStringEncoding];
+        NSString *digest = @"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        check(EveronMatchesUpdateAsset(payload,3,digest), "exact signed payload bytes");
+        check(!EveronMatchesUpdateAsset(payload,4,digest), "wrong payload size");
+        check(!EveronMatchesUpdateAsset([@"abd" dataUsingEncoding:NSASCIIStringEncoding],3,digest), "wrong payload digest");
+        check(!EveronMatchesUpdateAsset(payload,3,[digest uppercaseString]), "noncanonical digest");
         uint64_t now = EveronUpdateDayMs * 100;
         check(EveronUpdateInitialDelay(0, now) == 0, "first launch due");
         check(EveronUpdateInitialDelay(now - EveronUpdateDayMs, now) == 0, "missed day due");

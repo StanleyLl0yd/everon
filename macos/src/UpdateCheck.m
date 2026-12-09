@@ -1,5 +1,6 @@
 #import "UpdateCheck.h"
 #import "UpdateManifest.h"
+#import <CommonCrypto/CommonDigest.h>
 
 static const NSUInteger responseLimit = 512 * 1024;
 
@@ -68,7 +69,7 @@ BOOL EveronAllowedAssetRedirect(NSURL *url) {
 }
 @end
 
-static void fetchData(NSURL *url, NSUInteger limit, BOOL asset, void (^completion)(NSData * _Nullable)) {
+static NSURLSessionDataTask *fetchData(NSURL *url, NSUInteger limit, BOOL asset, void (^completion)(NSData * _Nullable)) {
     EveronReleaseRequest *delegate = [EveronReleaseRequest new];
     delegate.data = [NSMutableData data];
     delegate.completion = completion;
@@ -86,7 +87,9 @@ static void fetchData(NSURL *url, NSUInteger limit, BOOL asset, void (^completio
     NSOperationQueue *queue = [NSOperationQueue new];
     queue.maxConcurrentOperationCount = 1;
     NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration delegate:delegate delegateQueue:queue];
-    [[session dataTaskWithURL:url] resume];
+    NSURLSessionDataTask *task = [session dataTaskWithURL:url];
+    [task resume];
+    return task;
 }
 
 void EveronFetchLatestRelease(void (^completion)(NSString * _Nullable)) {
@@ -111,6 +114,43 @@ void EveronFetchVerifiedUpdate(NSString *currentVersion, void (^completion)(NSDi
                 BOOL valid = manifest && [manifest[@"version"] isEqualToString:latest];
                 completion(valid ? manifest : nil, valid);
             });
+        });
+    });
+}
+
+BOOL EveronMatchesUpdateAsset(NSData *data, NSUInteger expectedSize, NSString *expectedDigest) {
+    if (!data || expectedSize == 0 || expectedSize > 32*1024*1024 || data.length != expectedSize || expectedDigest.length != 64) return NO;
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+    static const char digits[] = "0123456789abcdef";
+    for (NSUInteger i = 0; i < sizeof(digest); i++) {
+        if ([expectedDigest characterAtIndex:i*2] != digits[digest[i] >> 4] ||
+            [expectedDigest characterAtIndex:i*2+1] != digits[digest[i] & 15]) return NO;
+    }
+    return YES;
+}
+
+NSURLSessionDataTask *EveronDownloadVerifiedUpdate(NSDictionary<NSString *, id> *offer, void (^completion)(NSData * _Nullable)) {
+    // The offer comes from EveronFetchVerifiedUpdate; replacement must
+    // independently reauthenticate signed metadata and staged bytes.
+    NSString *version = offer[@"version"];
+    NSDictionary *asset = offer[@"assets"][@"macos-universal"];
+    NSNumber *size = asset[@"size"];
+    NSString *digest = asset[@"sha256"];
+    if (![version isKindOfClass:NSString.class] || !EveronVersionNewer(version, @"0.0.0") ||
+        ![size isKindOfClass:NSNumber.class] || ![digest isKindOfClass:NSString.class] ||
+        size.unsignedLongLongValue == 0 || size.unsignedLongLongValue > 32*1024*1024 || digest.length != 64) {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
+        return nil;
+    }
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://github.com/StanleyLl0yd/everon/releases/download/v%@/Everon-macOS-universal.zip",version]];
+    if (!url) { dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); }); return nil; }
+    return fetchData(url, size.unsignedIntegerValue, YES, ^(NSData * _Nullable data) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            const unsigned char *bytes = data.bytes;
+            BOOL valid = EveronMatchesUpdateAsset(data,size.unsignedIntegerValue,digest) &&
+                data.length >= 4 && bytes[0] == 'P' && bytes[1] == 'K' && bytes[2] == 3 && bytes[3] == 4;
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(valid ? data : nil); });
         });
     });
 }

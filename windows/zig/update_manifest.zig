@@ -66,6 +66,55 @@ pub fn parse(data: []const u8) !Manifest {
     return result;
 }
 
+pub fn matchesAsset(data: []const u8, asset: Asset) bool {
+    if (asset.size == 0 or asset.size > max_asset_bytes or data.len != asset.size) return false;
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(data,&digest,.{});
+    return std.mem.eql(u8,&digest,&asset.sha256);
+}
+
+// Validate the executable kind and machine before any staging/replacement.
+// The signed digest remains the authority for the exact bytes.
+pub fn validWindowsPayload(data: []const u8, platform: Platform) bool {
+    const machine: u16 = switch (platform) { .windows_x64 => 0x8664, .windows_arm64 => 0xaa64, else => return false };
+    if (data.len < 64 or !std.mem.eql(u8,data[0..2],"MZ")) return false;
+    const offset: usize = std.mem.readInt(u32,data[60..64],.little);
+    if (offset < 64 or offset > data.len-24) return false;
+    const header = data[offset..];
+    if (!std.mem.eql(u8,header[0..4],"PE\x00\x00") or std.mem.readInt(u16,header[4..6],.little) != machine) return false;
+    const sections = std.mem.readInt(u16,header[6..8],.little);
+    const optional: usize = std.mem.readInt(u16,header[20..22],.little);
+    const flags = std.mem.readInt(u16,header[22..24],.little);
+    if (sections == 0 or sections > 96 or flags & 2 == 0 or flags & 0x2000 != 0 or
+        optional < 112 or optional > header.len-24) return false;
+    if (header.len-24-optional < @as(usize,sections)*40) return false;
+    return std.mem.readInt(u16,header[24..26],.little) == 0x20b and std.mem.readInt(u16,header[92..94],.little) == 2;
+}
+
+test "payload size hash and PE target must all agree" {
+    var bytes: [256]u8 = @splat(0);
+    bytes[0..2].* = "MZ".*;
+    std.mem.writeInt(u32,bytes[60..64],64,.little);
+    bytes[64..68].* = "PE\x00\x00".*;
+    std.mem.writeInt(u16,bytes[68..70],0x8664,.little);
+    std.mem.writeInt(u16,bytes[70..72],1,.little);
+    std.mem.writeInt(u16,bytes[84..86],112,.little);
+    std.mem.writeInt(u16,bytes[86..88],2,.little);
+    std.mem.writeInt(u16,bytes[88..90],0x20b,.little);
+    std.mem.writeInt(u16,bytes[156..158],2,.little);
+    var asset: Asset = .{ .size = bytes.len, .sha256 = undefined };
+    std.crypto.hash.sha2.Sha256.hash(&bytes,&asset.sha256,.{});
+    try std.testing.expect(matchesAsset(&bytes,asset));
+    try std.testing.expect(validWindowsPayload(&bytes,.windows_x64));
+    try std.testing.expect(!validWindowsPayload(&bytes,.windows_arm64));
+    try std.testing.expect(!validWindowsPayload(&bytes,.macos_universal));
+    try std.testing.expect(!matchesAsset(bytes[0..255],asset));
+    bytes[255] = 1;
+    try std.testing.expect(!matchesAsset(&bytes,asset));
+    std.mem.writeInt(u32,bytes[60..64],0xffffffff,.little);
+    try std.testing.expect(!validWindowsPayload(&bytes,.windows_x64));
+}
+
 const PaddingInfo = extern struct { algorithm: a.Wide };
 extern "bcrypt" fn BCryptOpenAlgorithmProvider(*H, a.Wide, ?a.Wide, u32) callconv(.c) i32;
 extern "bcrypt" fn BCryptCloseAlgorithmProvider(H, u32) callconv(.c) i32;
