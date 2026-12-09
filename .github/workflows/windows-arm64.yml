@@ -44,9 +44,10 @@ jobs:
           $hash = (Get-FileHash "build/Release/Everon.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($report.sha256 -cne $hash) { throw 'ARM64 release executable hash mismatch' }
           if ($report.status -eq 'PASS') {
-            if ($report.shellRegistration -cne 'NATIVE' -or $report.testedExeSha256 -cne $hash) { throw 'Native evidence mismatch' }
+            if ($report.shellRegistration -cne 'NATIVE' -or $report.menuActivation -cne 'NATIVE_MSAA' -or $report.testedExeSha256 -cne $hash) { throw 'Native evidence mismatch' }
           } elseif ($report.status -eq 'PASS_WITH_SHELL_LIMITATION') {
             if ($report.shellRegistration -cne 'SKIPPED_KNOWN_RUNNER_LIMITATION' -or
+                $report.menuActivation -cne 'TEST_NATIVE_MENU_SELECTION' -or
                 $report.shellReference -cne 'Reference NIM_ADD failed: -2147467259; cbSize=976' -or
                 $report.testedExeSha256 -cnotmatch '^[0-9a-f]{64}$' -or $report.testedExeSha256 -ceq $hash) { throw 'Invalid exception evidence' }
           } else { throw 'ARM64 lifecycle checks failed' }

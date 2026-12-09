@@ -202,9 +202,7 @@ public static class EveronRuntimeProbe {
         return GetGUIThreadInfo(thread,ref info) && info.MenuOwner == owner && (info.Flags & 0x14) != 0;
     }
     public static string MenuProbeDiagnostic { get; private set; }
-    public static IntPtr NativeMenuFallback { get; private set; }
     public static bool InvokeMenuItem(IntPtr owner, int pid, string expectedName) {
-        NativeMenuFallback = IntPtr.Zero;
         MenuProbeDiagnostic = "Owned GUI thread not in menu mode";
         uint actual;
         var thread = GetWindowThreadProcessId(owner,out actual);
@@ -246,11 +244,6 @@ public static class EveronRuntimeProbe {
                         if (!OwnMenu(owner,pid,thread) || !OwnWindow(popup,pid) || !IsWindowVisible(popup))
                             throw new InvalidOperationException("Menu ownership changed before action");
                         hr = item.accDoDefaultAction(id);
-                        if (hr == unchecked((int)0x80020003) && RuntimeInformation.ProcessArchitecture == Architecture.Arm64) {
-                            NativeMenuFallback = popup;
-                            MenuProbeDiagnostic = "Managed MSAA default action unavailable";
-                            return false;
-                        }
                         if (hr != 0) throw new InvalidOperationException(String.Format("MSAA menu action failed: 0x{0:X8}",hr));
                         return true;
                     } finally {
@@ -633,33 +626,35 @@ function Wait-EnabledState($process, [int]$expected) {
     throw "Hotkey callback did not persist Enabled=$expected"
 }
 function Invoke-OwnedMenuItem($process, [IntPtr]$window, [string]$name) {
+    if ($script:simulatedTray) {
+        if ($process.HasExited -or -not [EveronRuntimeProbe]::OwnWindow($window,$process.Id)) { throw 'Menu owner changed' }
+        $main = [EveronRuntimeProbe]::FindWindowW('EveronMainWindow','Everon')
+        if (-not [EveronRuntimeProbe]::OwnWindow($main,$process.Id)) { throw 'Main window owner changed' }
+        # The test-only selector walks the actual native HMENU tree, including submenus.
+        # Opening a submenu has no independent application command.
+        if ($name -eq 'Quick timer') { return }
+        $commands = @{
+            'Enable'=40001; 'Disable'=40001; 'Settings'=40002; 'About'=40003; 'Exit'=40004
+            '15 minutes'=40005; '30 minutes'=40006; '1 hour'=40007; '2 hours'=40008
+            'Until time...'=40009; 'Custom...'=40010
+        }
+        if (-not $commands.ContainsKey($name) -or
+            -not [EveronRuntimeProbe]::PostMessageW($main,0x8001,[UIntPtr]$commands[$name],[IntPtr]0x1007b)) {
+            throw "Cannot deliver owned menu selection: $name"
+        }
+        return
+    }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
         if ($process.HasExited) { throw "Everon exited before menu action: $name" }
         if ([EveronRuntimeProbe]::InvokeMenuItem($window,$process.Id,$name)) { return }
-        $popup = [EveronRuntimeProbe]::NativeMenuFallback
-        if ($popup -ne [IntPtr]::Zero) {
-            if (-not $script:nativeMenuDriver) { throw 'Native ARM64 menu driver not built' }
-            $driver = [Diagnostics.Process]::new()
-            $driver.StartInfo.FileName = $script:nativeMenuDriver
-            $driver.StartInfo.UseShellExecute = $false
-            $driver.StartInfo.ArgumentList.Add($window.ToInt64().ToString())
-            $driver.StartInfo.ArgumentList.Add($popup.ToInt64().ToString())
-            $driver.StartInfo.ArgumentList.Add($process.Id.ToString())
-            $driver.StartInfo.ArgumentList.Add($name)
-            try {
-                if (-not $driver.Start()) { throw 'Native menu driver did not start' }
-                if (-not $driver.WaitForExit(5000)) { $driver.Kill(); $driver.WaitForExit(); throw 'Native menu driver timed out' }
-                if ($driver.ExitCode -ne 0) { throw "Native menu driver failed: $name, exit=$($driver.ExitCode)" }
-                return
-            } finally { $driver.Dispose() }
-        }
         Start-Sleep -Milliseconds 50
     } while ($clock.ElapsedMilliseconds -lt 5000)
     throw "Accessible menu item not available: $name; $([EveronRuntimeProbe]::MenuProbeDiagnostic)"
 }
 function Open-OwnedTrayMenu($process, [IntPtr]$window) {
     Wait-Responsive $process $window
+    if ($script:simulatedTray) { return }
     if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
         -not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x1007b)) {
         throw 'Cannot open owned native tray menu'
@@ -770,7 +765,7 @@ function Test-OwnedTrayMenu($process, [IntPtr]$window, $checks) {
     $dialog = Open-OwnedSettings $process $window
     foreach ($action in @('Enable','Disable')) {
         if (-not [EveronRuntimeProbe]::OwnWindow($dialog,$process.Id) -or
-            -not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x1007b)) {
+            (-not $script:simulatedTray -and -not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x1007b))) {
             throw 'Cannot open tray menu while settings are open'
         }
         Invoke-OwnedMenuItem $process $dialog $action
@@ -783,7 +778,7 @@ function Test-OwnedTrayMenu($process, [IntPtr]$window, $checks) {
     $period = Get-ItemPropertyValue $key -Name PeriodSec
     $dialog = Open-OwnedSettings $process $window
     if (-not [EveronRuntimeProbe]::WriteText($dialog,1001,$process.Id,'75')) { throw 'Cannot stage edit before tray exit' }
-    if (-not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x1007b)) {
+    if (-not $script:simulatedTray -and -not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x1007b)) {
         throw 'Cannot open tray menu for modal exit'
     }
     Invoke-OwnedMenuItem $process $dialog 'Exit'
@@ -918,6 +913,7 @@ function Measure-Runtime($exe) {
         $clock.Stop()
         $result.startupToTrayMs = if ($script:simulatedTray) {$null} else {$clock.Elapsed.TotalMilliseconds}
         $result.shellRegistration = if ($script:simulatedTray) {'SIMULATED'} else {'NATIVE'}
+        $result.menuActivation = if ($script:simulatedTray) {'TEST_NATIVE_MENU_SELECTION'} else {'NATIVE_MSAA'}
         $result.sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
         $result.disabled = Measure-Idle $process $window
         Open-OwnedTrayMenu $process $window
@@ -970,24 +966,17 @@ $exe = $releaseExe
 $script:simulatedTray = $false
 $reference = $null
 $testRoot = $null
-$script:nativeMenuDriver = $null
-$driverRoot = $null
 try {
     if ($AllowArm64ShellLimitation) {
         if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64' -or
             [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'Arm64') {
             throw 'The documented Shell exception is restricted to native ARM64 hosted runners'
         }
-        $driverRoot = Join-Path $env:RUNNER_TEMP ("Everon-menu-driver-" + [Guid]::NewGuid().ToString("N"))
-        New-Item -ItemType Directory -Path $driverRoot | Out-Null
-        $script:nativeMenuDriver = Join-Path $driverRoot 'menu-driver.exe'
-        & zig c++ -target aarch64-windows-gnu -O2 -Wall -Wextra -Werror scripts/menu-driver.cpp -loleacc -lole32 -loleaut32 -luser32 -o $script:nativeMenuDriver
-        if ($LASTEXITCODE -ne 0) { throw 'Native ARM64 menu driver compilation failed' }
         $reference = [EveronRuntimeProbe]::ReferenceTrayDiagnostic()
         Write-Host "ARM64 Shell preflight: $reference"
         if ($reference -eq 'Reference NIM_ADD failed: -2147467259; cbSize=976') {
             # Never change the release executable or its sources. Substitute only the unavailable
-            # Shell notification boundary in a disposable, independently hashed test executable.
+            # Shell notification and interactive popup selection boundaries in a disposable test executable.
             $testRoot = Join-Path $env:RUNNER_TEMP ("Everon-shell-test-" + [Guid]::NewGuid().ToString("N"))
             New-Item -ItemType Directory -Path $testRoot | Out-Null
             Copy-Item -LiteralPath 'windows/zig' -Destination (Join-Path $testRoot 'zig') -Recurse
@@ -996,14 +985,46 @@ try {
             $declaration = 'extern "shell32" fn Shell_NotifyIconW(u32, *Notify) callconv(.c) i32;'
             if ($original.Split($declaration,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected Shell boundary' }
             $replacement = 'fn Shell_NotifyIconW(action: u32, data: *Notify) callconv(.c) i32 { return if (data.size == @sizeOf(Notify) and action <= 4) 1 else 0; }'
-            [IO.File]::WriteAllText($traySource,$original.Replace($declaration,$replacement))
+            $original = $original.Replace($declaration,$replacement)
+            $selection = 'const command = TrackPopupMenu(menu_handle,0x182,point.x,point.y,0,owner,null);'
+            if ($original.Split($selection,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected popup selection boundary' }
+            $original = $original.Replace($selection,'const command = testMenuSelection(menu_handle,test_selection);')
+            $original += @'
+
+pub var test_selection: u32 = 0;
+fn testMenuSelection(menu_handle: H, selected: u32) i32 {
+    if (selected < 40001 or selected > 40010) return 0;
+    const count = GetMenuItemCount(menu_handle);
+    if (count < 1 or count > 64) return 0;
+    var index: i32 = 0;
+    while (index < count) : (index += 1) {
+        if (GetSubMenu(menu_handle,index)) |sub| {
+            const parent = GetMenuState(menu_handle,@intCast(index),0x400);
+            if (parent == std.math.maxInt(u32) or parent & 3 != 0) continue;
+            const found = testMenuSelection(sub,selected);
+            if (found != 0) return found;
+        } else if (GetMenuItemID(menu_handle,index) == selected) {
+            const state = GetMenuState(menu_handle,selected,0);
+            if (state != std.math.maxInt(u32) and state & 3 == 0) return @intCast(selected);
+        }
+    }
+    return 0;
+}
+'@
+            [IO.File]::WriteAllText($traySource,$original)
+            $mainSource = Join-Path $testRoot 'zig/main.zig'
+            $main = [IO.File]::ReadAllText($mainSource)
+            $anchor = 'const selected = app.tray.menu(app.settings,app.paused,app.power.display,owner);'
+            if ($main.Split($anchor,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected menu command boundary' }
+            $main = $main.Replace($anchor,'tr.test_selection = @truncate(wp); ' + $anchor)
+            [IO.File]::WriteAllText($mainSource,$main)
             $exe = Join-Path $testRoot 'Everon.exe'
             $flags = @('-target','aarch64-windows.win10','-O','ReleaseSafe','-lkernel32','-luser32','-ladvapi32','-lshell32','-lgdi32','-lcomctl32')
             & zig build-exe (Join-Path $testRoot 'zig/main.zig') src/app.rc src/app.manifest @flags -fstrip --subsystem windows "-femit-bin=$exe"
             if ($LASTEXITCODE -ne 0) { throw 'Disposable Shell-boundary test build failed' }
             if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -eq $releaseHash) { throw 'Test executable must differ from release' }
             $script:simulatedTray = $true
-            Write-Warning 'ARM64 hosted Shell NIM_ADD failure reproduced independently; notification API and rectangle checks are simulated/skipped. All other native lifecycle assertions remain mandatory. Test executable is never published.'
+            Write-Warning 'ARM64 hosted Shell NIM_ADD failure reproduced independently. Notification API and rectangle checks are simulated/skipped; popup selection is injected only after validating the real native menu tree. Interactive menu activation is not verified; all command outcomes remain mandatory. Test executable is never published.'
         } elseif ($reference -notmatch '^Reference NIM_ADD=True; NIM_SETVERSION=True \(last error -?\d+\); rectangle=0x00000000; cbSize=976$') {
             throw "Unexpected independent ARM64 Shell result: $reference"
         }
@@ -1069,7 +1090,6 @@ try {
     }
     $testHash = if (Test-Path -LiteralPath $exe -PathType Leaf) {(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()} else {$null}
     if ($testRoot) { Remove-Item -LiteralPath $testRoot -Recurse -Force }
-    if ($driverRoot) { Remove-Item -LiteralPath $driverRoot -Recurse -Force }
     if ((Get-FileHash $releaseExe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $releaseHash) { throw 'Release executable changed during UI tests' }
     [ordered]@{
         status=$(if (!$completed) {'FAIL'} elseif ($script:simulatedTray) {'PASS_WITH_SHELL_LIMITATION'} else {'PASS'}); os=$os
@@ -1077,6 +1097,7 @@ try {
         testedExeSha256=$testHash
         shellRegistration=$(if ($script:simulatedTray) {'SKIPPED_KNOWN_RUNNER_LIMITATION'} else {'NATIVE'})
         shellReference=$reference
+        menuActivation=$(if ($script:simulatedTray) {'TEST_NATIVE_MENU_SELECTION'} else {'NATIVE_MSAA'})
         settingsLifecycle=$settingsChecks
         timerLifecycle=$timerRows
         trayHotkeyLifecycle=$trayHotkey

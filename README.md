@@ -58,7 +58,7 @@ The application is portable, requires no installer, and does not require adminis
 
 ## Windows ARM64
 
-Choose `Everon-arm64.exe` on Windows ARM64. It uses the same native Zig/Win32 code and ReleaseSafe compiler settings as x64. Verify its checksum against `Everon-arm64.exe.sha256`. Native ARM64 compilation, unit tests, PE and icon checks are mandatory. GitHub-hosted ARM64 Windows currently rejects independent notification-icon registration with 0x80004005; only this Shell boundary is substituted in a separate test build when independently reproduced. The published EXE uses the real Windows Shell unchanged. Actual ARM64 tray registration and physical hardware acceptance remain unverified under that exception.
+Choose `Everon-arm64.exe` on Windows ARM64. It uses the same native Zig/Win32 code and ReleaseSafe compiler settings as x64. Verify its checksum against `Everon-arm64.exe.sha256`. Native ARM64 compilation, unit tests, PE and icon checks are mandatory. GitHub-hosted ARM64 Windows currently rejects independent notification-icon registration with 0x80004005; the unavailable notification API is substituted in a separate test build when independently reproduced. On that build, native menu commands are selected from the actual enabled HMENU entries without interactive MSAA/UI Automation activation; every command outcome is checked. The published EXE uses the real Windows Shell unchanged. Actual ARM64 tray registration, interactive popup activation and physical hardware acceptance remain unverified under that exception.
 
 ## macOS
 
