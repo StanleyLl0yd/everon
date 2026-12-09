@@ -7,6 +7,13 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## 3.1.0
+
+- Add native macOS Universal 2 support alongside Windows x64: menu-bar app, IOKit power assertions, three timer modes, battery policies, settings, hotkeys, login item and six languages.
+- Preserve canonical Awake Sun artwork with transparent active and disabled menu-bar variants.
+- Use event-driven power and timer handling; keep optional keyboard input disabled by default and require native permission.
+- Verify native macOS startup, assertion ownership, expiration, graceful quit, architecture, resources and package integrity in CI. The bundle is ad-hoc signed, not notarized; physical hardware acceptance remains separate.
+
 ## 3.0.3
 
 - Transparent golden Awake Sun tray icon and transparent gray disabled variant; preserve the canonical app/file icon.
