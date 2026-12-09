@@ -1,108 +1,73 @@
-# Everon
+<p align="center">
+  <img src="assets/Everon.png" width="128" height="128" alt="Everon">
+</p>
 
-[![Windows CI](https://github.com/StanleyLl0yd/everon/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/StanleyLl0yd/everon/actions/workflows/build.yml)
-[![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows11&logoColor=white)](https://github.com/StanleyLl0yd/everon/releases)
-[![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
+<h1 align="center">Everon</h1>
 
-[English](README.md) · [Русский](README.ru.md)
+<p align="center"><strong>Stay awake. On your terms.</strong></p>
 
-A lightweight native utility that prevents automatic system sleep while enabled. Everon runs in the Windows system tray or macOS menu bar, without a main window.
+<p align="center">
+  <a href="https://github.com/StanleyLl0yd/everon/actions/workflows/build.yml"><img alt="Build" src="https://github.com/StanleyLl0yd/everon/actions/workflows/build.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/StanleyLl0yd/everon/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/StanleyLl0yd/everon?label=release&amp;sort=semver"></a>
+  <a href="https://github.com/StanleyLl0yd/everon/releases/latest"><img alt="Windows x64 and ARM64" src="https://img.shields.io/badge/Windows-x64%20%2F%20ARM64-0078D4?logo=windows11&amp;logoColor=white"></a>
+  <a href="https://github.com/StanleyLl0yd/everon/releases/latest"><img alt="macOS Universal 2" src="https://img.shields.io/badge/macOS-Universal%202-555555?logo=apple&amp;logoColor=white"></a>
+  <a href="LICENSE"><img alt="PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue"></a>
+</p>
 
-**Source version:** 3.2.0 · **Platforms:** Windows x64 / ARM64 (Zig) and macOS Universal 2 (Objective-C/AppKit)
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="https://stanleyll0yd.github.io/en/apps/everon/">Website</a>
+</p>
 
-[GitHub Releases](https://github.com/StanleyLl0yd/everon/releases)
+Ever had a big download, a long render or a presentation interrupted by a computer that decided it was bedtime? Everon keeps your computer awake for as long as you need it — and lets it rest when you're done.
 
-[Official product page](https://stanleyll0yd.github.io/en/apps/everon/)
+It's a small native app for Windows and macOS that lives in your system tray or menu bar. No big window to babysit, no account to create, no unnecessary fuss.
 
-## Windows features
+## Get Everon
 
-- Prevents automatic system sleep using the Windows `SetThreadExecutionState` API.
-- Can optionally keep the display active.
-- Battery-aware options can respect Windows Battery Saver and suppress display keep-awake while running on battery.
-- Can optionally send F15, F16, or F17 through `SendInput` at a configurable interval from **1 second to 24 hours**.
-- Three timer modes: **Indefinitely**, **For duration**, and **Until time**.
-- Quick tray timers for **15 minutes**, **30 minutes**, **1 hour**, and **2 hours**, plus native **Custom...** and **Until time...** dialogs.
-- Choosing a quick timer enables Everon immediately and replaces the current timer mode.
-- **Until time** clearly indicates when the selected time means tomorrow.
-- Duration timers use a monotonic clock while Everon is running, so changing the Windows clock does not change the active duration; a persisted UTC deadline is used to restore the timer after a restart.
-- Live tray status keeps active timer information current and the tray menu shows the current Everon state.
-- Active quick-duration presets are marked in the tray menu.
-- Power-source changes and resume events immediately refresh the active timer and keep-awake state.
-- Enable or disable Everon from the tray menu.
-- Single-click the tray icon to open **Settings**.
-- Uses a visually muted tray icon while Everon is disabled.
-- Optional configurable global hotkey to enable or disable Everon.
-- Optional start with Windows for the current user.
-- Optional notifications when Everon is enabled or disabled; timer expiration and relevant errors are also reported through notifications.
-- Retries the requested Windows power state after a transient `SetThreadExecutionState` failure and reports the problem once while retrying.
-- Six interface languages: English, Russian, French, German, Italian, and Spanish.
-- Single-instance operation: starting Everon again opens **Settings** in the running instance.
-- Restores its tray icon after Windows Explorer restarts.
-- Stores settings for the current user under `HKCU\Software\Everon`.
-- **About** dialog with the installed version, purpose, author, license, application website, and Privacy Policy links.
+**Version 3.2.0** — choose the build for your computer.
 
-## System behavior
+| Platform | Download |
+| --- | --- |
+| Windows x64 | [Everon.exe](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon.exe) |
+| Windows ARM64 | [Everon-arm64.exe](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon-arm64.exe) |
+| macOS 13+ (Apple silicon & Intel) | [Everon-macOS-universal.zip](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon-macOS-universal.zip) |
 
-Everon is a keep-awake utility. It prevents automatic system sleep while enabled, but does **not** intercept manual lock, sleep, sign-out, or shutdown commands and is not intended to bypass system or organization policies.
+[All releases, release notes and SHA-256 checksums](https://github.com/StanleyLl0yd/everon/releases/latest)
 
-When **Respect Battery Saver** is enabled and Windows Battery Saver becomes active, Everon temporarily releases its keep-awake request and suppresses synthetic F15/F16/F17 input until Battery Saver is no longer active.
+**Windows:** download the right EXE and run it. No installer or administrator privileges needed.
 
-The application is portable, requires no installer, and does not require administrator privileges. If **Start with Windows** is enabled, keep `Everon.exe` in a stable location; after moving the executable, enable autostart again so the stored path is updated.
+**macOS:** unzip the app and open it. Move Everon to Applications if you want it to launch at login. The package is ad-hoc signed, not notarized; macOS may ask you to approve it through its normal security controls.
 
-## Usage
+## Small app, useful tricks
 
-1. Download `Everon.exe` (x64) or `Everon-arm64.exe` (ARM64) from the latest [GitHub Release](https://github.com/StanleyLl0yd/everon/releases).
-2. Run it.
-3. Use the Everon icon in the Windows system tray:
-   - right-click to see live status, enable or disable Everon, start a preset/custom/until-time timer, open **Settings** or **About**, or exit;
-   - single-click to open **Settings**.
-4. Configure display behavior, battery policy, optional key presses, timer mode, hotkey, notifications, language, and autostart as needed.
+- **Stay awake your way.** Keep the computer awake indefinitely, for a set duration or until a particular time. Quick timers for 15, 30, 60 and 120 minutes are a couple of clicks away.
+- **Keep the screen on — or don't.** Prevent system sleep without keeping the display lit unnecessarily. Battery-aware settings help avoid wasting power.
+- **One shortcut is enough.** Toggle Everon using a configurable global hotkey, or use its tray or menu-bar icon.
+- **Set it and forget it.** Optional launch at login, saved preferences, timer status and six interface languages: English, Russian, German, French, Italian and Spanish.
+- **A little extra, if you need it.** Optional periodic key input is off by default. On macOS, it requires explicit system permission.
 
-## Windows ARM64
+## Make yourself comfortable
 
-Choose `Everon-arm64.exe` on Windows ARM64. It uses the same native Zig/Win32 code and ReleaseSafe compiler settings as x64. Verify its checksum against `Everon-arm64.exe.sha256`. Native ARM64 compilation, unit tests, PE and icon checks are mandatory. GitHub-hosted ARM64 Windows currently rejects independent notification-icon registration with 0x80004005; the unavailable notification API is substituted in a separate test build when independently reproduced. On that build, native menu commands are selected from the actual enabled HMENU entries without interactive MSAA/UI Automation activation; every command outcome is checked. The published EXE uses the real Windows Shell unchanged. Actual ARM64 tray registration, interactive popup activation and physical hardware acceptance remain unverified under that exception.
+On Windows, click the sun icon to open settings or right-click for quick actions. On macOS, use the sun in the menu bar. Choose your timer, decide whether to keep the display on, and enable Everon. You can turn it off at any time.
 
-## macOS
+Moving your portable Windows EXE? Re-enable autostart if you use it, so Windows knows where to find it.
 
-Download `Everon-macOS-universal.zip` from the release that includes macOS. Extract `Everon.app`, move it to Applications if using Start at Login, and open it. Control the app from its sun icon in the menu bar. Native IOKit assertions, timer modes, display and battery policies, optional keyboard input, hotkeys, login item and six languages are supported. Synthetic keyboard input is off by default and requires explicit macOS permission.
+## Quiet by design
 
-The Universal 2 package targets macOS 13 or later; hosted CI tests on macOS 15. It is ad-hoc signed, not Developer ID signed or notarized. Gatekeeper may restrict opening it; use only the approval options provided by macOS and organizational policy. Physical battery, sleep, menu-bar appearance and Intel hardware acceptance remain separate from CI evidence. See [macOS build and acceptance notes](macos/README.md).
+Everon works with native operating-system power controls. It doesn't need an online account, a cloud service or a large runtime framework. Your preferences stay on your computer.
 
-Verify the package with `shasum -a 256 -c Everon-macOS-universal.zip.sha256`.
+It prevents automatic sleep; it does not override manual lock, sleep, shutdown or organizational security policies. Your computer should still listen to you, not the other way around.
 
-## Build from source
+## Under the hood
 
-Install Zig 0.17.1 for the native Windows architecture and PowerShell 7. From the repository root:
+Native Zig/Win32 on Windows and Objective-C/AppKit on macOS. Small binaries, local settings and a deliberately modest footprint.
 
-```powershell
-./scripts/build.ps1
-# On native ARM64 Windows:
-./scripts/build.ps1 -Architecture arm64
-```
+Windows ARM64 and the macOS Universal 2 package have hosted CI coverage; actual ARM64 tray registration and interactive menu activation have a documented runner limitation. Physical hardware and Intel runtime acceptance are not implied by compilation. See [build and verification notes](docs/BUILD.md) for details, source builds and checksum verification.
 
-The executable is `build/Release/Everon.exe`. CI verifies the native ReleaseSafe build, tests, PE resources and core UI scenarios. C++ v2.8.2 remains available on [legacy/cpp](https://github.com/StanleyLl0yd/everon/tree/legacy/cpp). Migration of old settings is not guaranteed.
-
-## Verify a release checksum
-
-```powershell
-(Get-FileHash .\Everon.exe -Algorithm SHA256).Hash.ToLower()
-Get-Content .\Everon.exe.sha256
-```
-
-The two SHA-256 values must match.
-
-## Changelog
-
-[English](CHANGELOG.md) · [Русский](CHANGELOG.ru.md)
+[Changelog](CHANGELOG.md) · [Report an issue](https://github.com/StanleyLl0yd/everon/issues) · [Build from source](docs/BUILD.md)
 
 ## License
 
-Licensed under the **PolyForm Noncommercial License 1.0.0**. See [LICENSE](LICENSE) for the full terms.
+Available under the [PolyForm Noncommercial License 1.0.0](LICENSE) for noncommercial use.
 
-Project and Zig notices are included in the release's `LICENSES.txt`; it is not required to run the application.
-
-Copyright © 2026 Stanley Lloyd.
-
-## Author
-
-**Stanley Lloyd**
+Made by **Stanley Lloyd**.
