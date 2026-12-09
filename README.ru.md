@@ -24,6 +24,8 @@
 
 ## Скачать Everon
 
+**Версия 3.2.0** — выберите сборку для своего компьютера.
+
 | Платформа | Скачать |
 | --- | --- |
 | Windows x64 | [Everon.exe](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon.exe) |

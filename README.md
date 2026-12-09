@@ -24,6 +24,8 @@ It's a small native app for Windows and macOS that lives in your system tray or 
 
 ## Get Everon
 
+**Version 3.2.0** — choose the build for your computer.
+
 | Platform | Download |
 | --- | --- |
 | Windows x64 | [Everon.exe](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon.exe) |
