@@ -7,6 +7,12 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## 3.2.0
+
+- Add native Windows ARM64 release executable and SHA-256 alongside Windows x64 and macOS Universal 2.
+- Preserve the same Zig/Win32 production code, ReleaseSafe settings and canonical resources.
+- Native ARM64 unit tests, PE/icon verification and independent lifecycle tests are required. The known hosted Shell registration error 0x80004005 has an explicitly approved, conditional test-only exception: a separate executable substitutes the unavailable notification API. Real ARM64 tray registration and physical hardware acceptance remain unverified when this exception applies; the published executable does not contain the substitution.
+
 ## 3.1.0
 
 - Add native macOS Universal 2 support alongside Windows x64: menu-bar app, IOKit power assertions, three timer modes, battery policies, settings, hotkeys, login item and six languages.

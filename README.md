@@ -8,7 +8,7 @@
 
 A lightweight native utility that prevents automatic system sleep while enabled. Everon runs in the Windows system tray or macOS menu bar, without a main window.
 
-**Source version:** 3.1.0 · **Platforms:** Windows x64 (Zig) and macOS Universal 2 (Objective-C/AppKit)
+**Source version:** 3.2.0 · **Platforms:** Windows x64 / ARM64 (Zig) and macOS Universal 2 (Objective-C/AppKit)
 
 [GitHub Releases](https://github.com/StanleyLl0yd/everon/releases)
 
@@ -49,12 +49,16 @@ The application is portable, requires no installer, and does not require adminis
 
 ## Usage
 
-1. Download `Everon.exe` from the latest [GitHub Release](https://github.com/StanleyLl0yd/everon/releases).
+1. Download `Everon.exe` (x64) or `Everon-arm64.exe` (ARM64) from the latest [GitHub Release](https://github.com/StanleyLl0yd/everon/releases).
 2. Run it.
 3. Use the Everon icon in the Windows system tray:
    - right-click to see live status, enable or disable Everon, start a preset/custom/until-time timer, open **Settings** or **About**, or exit;
    - single-click to open **Settings**.
 4. Configure display behavior, battery policy, optional key presses, timer mode, hotkey, notifications, language, and autostart as needed.
+
+## Windows ARM64
+
+Choose `Everon-arm64.exe` on Windows ARM64. It uses the same native Zig/Win32 code and ReleaseSafe compiler settings as x64. Verify its checksum against `Everon-arm64.exe.sha256`. Native ARM64 compilation, unit tests, PE and icon checks are mandatory. GitHub-hosted ARM64 Windows currently rejects independent notification-icon registration with 0x80004005; only this Shell boundary is substituted in a separate test build when independently reproduced. The published EXE uses the real Windows Shell unchanged. Actual ARM64 tray registration and physical hardware acceptance remain unverified under that exception.
 
 ## macOS
 
@@ -66,10 +70,12 @@ Verify the package with `shasum -a 256 -c Everon-macOS-universal.zip.sha256`.
 
 ## Build from source
 
-Install Zig 0.17.1 for Windows x64 and PowerShell 7. From the repository root:
+Install Zig 0.17.1 for the native Windows architecture and PowerShell 7. From the repository root:
 
 ```powershell
 ./scripts/build.ps1
+# On native ARM64 Windows:
+./scripts/build.ps1 -Architecture arm64
 ```
 
 The executable is `build/Release/Everon.exe`. CI verifies the native ReleaseSafe build, tests, PE resources and core UI scenarios. C++ v2.8.2 remains available on [legacy/cpp](https://github.com/StanleyLl0yd/everon/tree/legacy/cpp). Migration of old settings is not guaranteed.

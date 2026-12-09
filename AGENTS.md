@@ -497,3 +497,9 @@ The final goal is a codebase containing only the complexity required to implemen
 - Existing releases and protected version tags must never be replaced. If a release request is stale or publication fails, inspect the actual state before retrying; do not bypass protections or fabricate a new version.
 - Manual Release dispatch remains supported as a fallback. Do not request or introduce additional long-lived credentials for dispatch.
 - Confirm successful release publication, tag target, executable checksum and required assets before reporting a release as complete. Report actual blockers and unperformed checks.
+
+## Windows ARM64 hosted Shell limitation
+
+- Owner decision (2026-12-09): waive only the documented ARM64 hosted Shell registration failure, independently reproduced as NIM_ADD error 0x80004005 (-2147467259), cbSize 976, on native ARM64 GitHub-hosted Windows. Do not waive unexpected failures or x64 checks.
+- When the reference probe reproduces that exact error, use a disposable, separately hashed ARM64 test executable with only Shell_NotifyIconW substituted. Preserve all independent native lifecycle, menu, timer, settings, hotkey, persistence, power callback and resource checks. Report Shell registration and rectangle queries as skipped; never represent the test build as the release executable or publish it. A healthy Shell requires the full native check on the actual executable.
+- Keep production sources, compiler safety, real Shell integration and release binary unchanged. Release publication requires Windows x64, ARM64 and macOS verification, including the scoped ARM64 exception evidence when applicable. Distinguish this evidence from physical or real Shell acceptance. Remove the exception when the runner supports notification icons.
