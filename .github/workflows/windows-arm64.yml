@@ -1,0 +1,61 @@
+name: Windows ARM64
+on:
+  pull_request:
+    paths:
+      - 'windows/**'
+      - 'src/**'
+      - 'scripts/**'
+      - '.github/workflows/windows-arm64.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'windows/**'
+      - 'src/**'
+      - 'scripts/**'
+      - '.github/workflows/windows-arm64.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-arm64-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Windows ARM64 native
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned native Zig
+        shell: pwsh
+        run: ./scripts/install-zig.ps1 -Architecture arm64
+      - name: Compile and run native tests
+        shell: pwsh
+        run: ./scripts/build.ps1 -Architecture arm64
+      - name: Verify native PE and artwork
+        shell: pwsh
+        run: ./scripts/verify-pe.ps1 -Architecture arm64
+      - name: Test native UI and lifecycle
+        shell: pwsh
+        run: ./scripts/test-native-ui.ps1 -MeasureRuntime
+      - name: Prepare candidate
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash "build/Release/Everon.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  Everon.exe" | Set-Content "build/Release/Everon.exe.sha256" -Encoding ascii
+      - name: Upload ARM64 candidate
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Everon-arm64
+          path: build/Release/
+          if-no-files-found: error
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Everon-arm64-evidence
+          path: build/evidence/
+          if-no-files-found: warn
