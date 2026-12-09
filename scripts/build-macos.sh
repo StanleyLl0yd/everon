@@ -23,6 +23,7 @@ for lang in en ru fr de it es; do
     plutil -lint "$app/Contents/Resources/$lang.lproj/Localizable.strings"
     diff <(sed -n 's/^"\([^"]*\)".*/\1/p' macos/resources/en.lproj/Localizable.strings | sort) <(sed -n 's/^"\([^"]*\)".*/\1/p' "$app/Contents/Resources/$lang.lproj/Localizable.strings" | sort)
 done
+cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 # Ad-hoc signing satisfies the native loader without requiring a paid Developer ID.
 codesign --force --sign - "$app"
 codesign --verify --strict --verbose=2 "$app"
@@ -33,3 +34,10 @@ fi
 mkdir -p build-macos/release
 ditto -c -k --keepParent "$app" build-macos/release/Everon-macOS-universal.zip
 (cd build-macos/release && shasum -a 256 Everon-macOS-universal.zip > Everon-macOS-universal.zip.sha256)
+verify_dir="$(mktemp -d)"
+trap 'rm -rf "$verify_dir"' EXIT
+ditto -x -k build-macos/release/Everon-macOS-universal.zip "$verify_dir"
+codesign --verify --strict --verbose=2 "$verify_dir/Everon.app"
+cmp "$binary" "$verify_dir/Everon.app/Contents/MacOS/Everon"
+cmp LICENSE "$verify_dir/Everon.app/Contents/Resources/LICENSE.txt"
+cmp assets/Everon.icns "$verify_dir/Everon.app/Contents/Resources/Everon.icns"

@@ -1,19 +1,20 @@
 name: macOS
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_call:
+    outputs:
+      zip_sha256:
+        description: SHA-256 of the verified macOS ZIP
+        value: ${{ jobs.build.outputs.zip_sha256 }}
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: macos-${{ github.event.pull_request.head.ref || github.ref_name }}
-  cancel-in-progress: true
 jobs:
   build:
     name: macOS Universal Release
     runs-on: macos-15
     timeout-minutes: 15
+    outputs:
+      zip_sha256: ${{ steps.hash.outputs.zip_sha256 }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -21,6 +22,13 @@ jobs:
           persist-credentials: false
       - name: Build, test and package
         run: bash scripts/build-macos.sh
+      - name: Record verified package checksum
+        id: hash
+        shell: bash
+        run: |
+          cd build-macos/release
+          shasum -a 256 -c Everon-macOS-universal.zip.sha256
+          echo "zip_sha256=$(shasum -a 256 Everon-macOS-universal.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Upload macOS candidate
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:

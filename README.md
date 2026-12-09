@@ -6,13 +6,13 @@
 
 [English](README.md) · [Русский](README.ru.md)
 
-A lightweight native Windows tray utility that prevents automatic system sleep while it is enabled. Everon runs without a main window and is controlled from the system tray.
+A lightweight native utility that prevents automatic system sleep while enabled. Everon runs in the Windows system tray or macOS menu bar, without a main window.
 
-**Source version:** 3.0.3 · **Platform:** Windows 10/11 x64 · **Language:** Zig
+**Source version:** 3.1.0 · **Platforms:** Windows x64 (Zig) and macOS Universal 2 (Objective-C/AppKit)
 
 [GitHub Releases](https://github.com/StanleyLl0yd/everon/releases)
 
-## Features
+## Windows features
 
 - Prevents automatic system sleep using the Windows `SetThreadExecutionState` API.
 - Can optionally keep the display active.
@@ -55,6 +55,14 @@ The application is portable, requires no installer, and does not require adminis
    - right-click to see live status, enable or disable Everon, start a preset/custom/until-time timer, open **Settings** or **About**, or exit;
    - single-click to open **Settings**.
 4. Configure display behavior, battery policy, optional key presses, timer mode, hotkey, notifications, language, and autostart as needed.
+
+## macOS
+
+Download `Everon-macOS-universal.zip` from the release that includes macOS. Extract `Everon.app`, move it to Applications if using Start at Login, and open it. Control the app from its sun icon in the menu bar. Native IOKit assertions, timer modes, display and battery policies, optional keyboard input, hotkeys, login item and six languages are supported. Synthetic keyboard input is off by default and requires explicit macOS permission.
+
+The Universal 2 package targets macOS 13 or later; hosted CI tests on macOS 15. It is ad-hoc signed, not Developer ID signed or notarized. Gatekeeper may restrict opening it; use only the approval options provided by macOS and organizational policy. Physical battery, sleep, menu-bar appearance and Intel hardware acceptance remain separate from CI evidence. See [macOS build and acceptance notes](macos/README.md).
+
+Verify the package with `shasum -a 256 -c Everon-macOS-universal.zip.sha256`.
 
 ## Build from source
 
