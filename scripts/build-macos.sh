@@ -32,8 +32,8 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hoste
     bash scripts/test-macos-lifecycle.sh "$app"
 fi
 mkdir -p build-macos/release
-ditto -c -k --norsrc --noextattr --keepParent "$app" build-macos/release/Everon-macOS-universal.zip
-build-macos/EveronUpdateTests --verify-archive build-macos/release/Everon-macOS-universal.zip "$major.$minor.$patch"
+python3 scripts/package-macos-update.py "$app" build-macos/release/Everon-macOS-universal.zip
+python3 scripts/package-macos-update.py --test build-macos/EveronUpdateTests build-macos/release/Everon-macOS-universal.zip "$major.$minor.$patch"
 (cd build-macos/release && shasum -a 256 Everon-macOS-universal.zip > Everon-macOS-universal.zip.sha256)
 verify_dir="$(mktemp -d)"
 trap 'rm -rf "$verify_dir"' EXIT

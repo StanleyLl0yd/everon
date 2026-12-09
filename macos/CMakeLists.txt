@@ -50,7 +50,7 @@ target_link_libraries(Everon PRIVATE
     "-framework CoreGraphics"
     "-framework Carbon"
     "-framework Security"
-    archive
+    z
 )
 
 set_target_properties(Everon PROPERTIES
@@ -82,5 +82,5 @@ add_executable(EveronUpdateTests tests/UpdateTests.m src/UpdateManifest.m src/Up
 target_include_directories(EveronUpdateTests PRIVATE src)
 target_compile_definitions(EveronUpdateTests PRIVATE EVERON_UPDATE_PUBLIC_MODULUS="${everon_update_key}")
 target_compile_options(EveronUpdateTests PRIVATE -Wall -Wextra -Wpedantic -Werror -fobjc-arc)
-target_link_libraries(EveronUpdateTests PRIVATE "-framework Foundation" "-framework Security" archive)
+target_link_libraries(EveronUpdateTests PRIVATE "-framework Foundation" "-framework Security" z)
 add_test(NAME NativeUpdateManifest COMMAND EveronUpdateTests)

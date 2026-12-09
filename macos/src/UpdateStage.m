@@ -2,8 +2,7 @@
 #import "UpdateCheck.h"
 #import "UpdateManifest.h"
 #import <Security/Security.h>
-#include <archive.h>
-#include <archive_entry.h>
+#include <zlib.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/machine.h>
@@ -60,23 +59,99 @@ static BOOL writeAll(int fd, const unsigned char *data, size_t length) {
     }
     return YES;
 }
-static BOOL extractFile(struct archive *reader, int root, int index, uint64_t expected) {
-    // All intermediate directories were created under the owned 0700 root.
-    // Only canonical literal paths are passed to openat, never archive names.
+// Everon packages a deliberately restricted ZIP32 profile: regular ASCII
+// named files, no extra fields, descriptors, encryption, comments or links.
+// All offsets and sizes are checked before the payload reaches native zlib.
+static uint16_t le16(const unsigned char *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
+static uint32_t zip32(const unsigned char *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1]<<8) | ((uint32_t)p[2]<<16) | ((uint32_t)p[3]<<24);
+}
+static BOOL extractFile(int root, int index, const unsigned char *compressed, uint32_t compressedSize,
+                        uint32_t expected, uint16_t method, uint32_t expectedCRC) {
     int fd = openat(root, files[index], O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return NO;
-    unsigned char buffer[32768];
+    uLong crc = crc32(0L,Z_NULL,0);
     uint64_t received = 0;
     BOOL ok = YES;
-    for (;;) {
-        la_ssize_t n = archive_read_data(reader, buffer, sizeof(buffer));
-        if (n == 0) break;
-        if (n < 0 || (uint64_t)n > expected-received || !writeAll(fd, buffer, (size_t)n)) { ok = NO; break; }
-        received += (uint64_t)n;
+    if (method == 0) {
+        ok = compressedSize == expected && writeAll(fd,compressed,compressedSize);
+        if (ok) { crc = crc32(crc,compressed,compressedSize); received = compressedSize; }
+    } else {
+        z_stream stream = {0};
+        stream.next_in = (Bytef *)compressed;
+        stream.avail_in = compressedSize;
+        if (inflateInit2(&stream,-MAX_WBITS) != Z_OK) ok = NO;
+        else {
+            unsigned char buffer[32768];
+            for (;;) {
+                uInt before = stream.avail_in;
+                stream.next_out = buffer;
+                stream.avail_out = sizeof(buffer);
+                int result = inflate(&stream,Z_NO_FLUSH);
+                size_t produced = sizeof(buffer)-stream.avail_out;
+                if ((result != Z_OK && result != Z_STREAM_END) || produced > expected-received ||
+                    !writeAll(fd,buffer,produced)) { ok = NO; break; }
+                crc = crc32(crc,buffer,(uInt)produced);
+                received += produced;
+                if (result == Z_STREAM_END) { ok = stream.avail_in == 0; break; }
+                if (!produced && before == stream.avail_in) { ok = NO; break; }
+            }
+            if (inflateEnd(&stream) != Z_OK) ok = NO;
+        }
     }
-    ok = ok && received == expected && fchmod(fd, index == 1 ? 0755 : 0644) == 0 && fsync(fd) == 0;
+    ok = ok && received == expected && (uint32_t)crc == expectedCRC &&
+        fchmod(fd,index == 1 ? 0755 : 0644) == 0 && fsync(fd) == 0;
     if (close(fd) != 0) ok = NO;
     return ok;
+}
+static BOOL extractZip(NSData *data,int root) {
+    const unsigned char *p = data.bytes;
+    size_t length = data.length;
+    if (length < 22) return NO;
+    const unsigned char *end = p+length-22;
+    if (zip32(end) != 0x06054b50 || le16(end+4) || le16(end+6) || le16(end+20)) return NO;
+    uint16_t count = le16(end+10);
+    if (count < requiredFiles || count > fileCount || le16(end+8) != count) return NO;
+    size_t central = zip32(end+16), centralSize = zip32(end+12), endOffset = length-22;
+    if (central > endOffset || centralSize != endOffset-central) return NO;
+    size_t local = 0, cursor = central;
+    uint64_t expanded = 0;
+    BOOL seen[fileCount] = {NO};
+    for (uint16_t i = 0; i < count; i++) {
+        if (cursor > endOffset || endOffset-cursor < 46) return NO;
+        const unsigned char *entry = p+cursor;
+        if (zip32(entry) != 0x02014b50 || entry[5] != 3 || le16(entry+6) > 20 ||
+            le16(entry+30) || le16(entry+32) || le16(entry+34) || zip32(entry+42) != local) return NO;
+        uint16_t flags = le16(entry+8), method = le16(entry+10), nameSize = le16(entry+28);
+        uint32_t crc = zip32(entry+16), packed = zip32(entry+20), size = zip32(entry+24), attributes = zip32(entry+38);
+        mode_t mode = (mode_t)(attributes>>16);
+        if ((flags & ~0x800u) || (method != 0 && method != 8) || !S_ISREG(mode) || (mode & 07000) ||
+            (attributes & 0x10) || !nameSize || nameSize >= 256 || nameSize > endOffset-cursor-46 ||
+            !size || size > 32*1024*1024 || !packed || size > 64*1024*1024-expanded) return NO;
+        char name[256];
+        memcpy(name,entry+46,nameSize);
+        name[nameSize] = 0;
+        if (memchr(name,0,nameSize)) return NO;
+        int index = indexOfPath(name,files,fileCount,NO);
+        if (index < 0 || seen[index]) return NO;
+        if (local > central || central-local < 30) return NO;
+        const unsigned char *head = p+local;
+        if (zip32(head) != 0x04034b50 || le16(head+4) != le16(entry+6) ||
+            le16(head+6) != flags || le16(head+8) != method ||
+            zip32(head+14) != crc || zip32(head+18) != packed || zip32(head+22) != size ||
+            le16(head+26) != nameSize || le16(head+28) ||
+            nameSize > central-local-30 || memcmp(head+30,name,nameSize)) return NO;
+        size_t payload = local+30+nameSize;
+        if (packed > central-payload) return NO;
+        if (!extractFile(root,index,p+payload,packed,size,method,crc)) return NO;
+        seen[index] = YES;
+        expanded += size;
+        local = payload+packed;
+        cursor += 46+nameSize;
+    }
+    if (cursor != endOffset || local != central) return NO;
+    for (size_t i = 0; i < requiredFiles; i++) if (!seen[i]) return NO;
+    return YES;
 }
 static uint32_t be32(const unsigned char *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
@@ -143,39 +218,7 @@ BOOL EveronExtractUpdateBundle(NSData *data, NSString *version, NSURL *privateRo
         for (size_t i = 0; i < directoryCount; i++)
             if (mkdirat(root, directories[i], 0700) != 0) { ok = NO; break; }
     }
-    struct archive *reader = ok ? archive_read_new() : NULL;
-    if (!reader) ok = NO;
-    if (ok) ok = archive_read_support_filter_none(reader) == ARCHIVE_OK &&
-                 archive_read_support_format_zip(reader) == ARCHIVE_OK &&
-                 archive_read_open_memory(reader, data.bytes, data.length) == ARCHIVE_OK;
-    BOOL seenFiles[fileCount] = {NO}, seenDirs[directoryCount] = {NO};
-    uint64_t total = 0;
-    unsigned int entries = 0;
-    while (ok) {
-        struct archive_entry *entry = NULL;
-        int result = archive_read_next_header(reader, &entry);
-        if (result == ARCHIVE_EOF) break;
-        if (result != ARCHIVE_OK || !entry || ++entries > directoryCount+fileCount ||
-            archive_entry_symlink(entry) || archive_entry_hardlink(entry) || archive_entry_is_encrypted(entry) != 0) { ok = NO; break; }
-        const char *path = archive_entry_pathname(entry);
-        mode_t kind = archive_entry_filetype(entry);
-        if (kind == AE_IFDIR) {
-            int index = indexOfPath(path, directories, directoryCount, YES);
-            if (index < 0 || seenDirs[index] || archive_entry_size(entry) != 0 ||
-                archive_read_data_skip(reader) != ARCHIVE_OK) { ok = NO; break; }
-            seenDirs[index] = YES;
-        } else if (kind == AE_IFREG) {
-            int index = indexOfPath(path, files, fileCount, NO);
-            int64_t size = archive_entry_size(entry);
-            if (index < 0 || seenFiles[index] || !archive_entry_size_is_set(entry) ||
-                size <= 0 || size > 32*1024*1024 || (uint64_t)size > 64*1024*1024-total) { ok = NO; break; }
-            if (!extractFile(reader, root, index, (uint64_t)size)) { ok = NO; break; }
-            total += (uint64_t)size;
-            seenFiles[index] = YES;
-        } else { ok = NO; break; }
-    }
-    if (reader && archive_read_free(reader) != ARCHIVE_OK) ok = NO;
-    for (size_t i = 0; i < requiredFiles; i++) if (!seenFiles[i]) ok = NO;
+    if (ok) ok = extractZip(data,root);
     if (ok) {
         for (size_t i = directoryCount; i > 0; i--) {
             int dir = openat(root, directories[i-1], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
