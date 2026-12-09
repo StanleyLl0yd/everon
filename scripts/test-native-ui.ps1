@@ -260,6 +260,45 @@ public static class EveronRuntimeProbe {
     }
     [DllImport("user32.dll")] private static extern uint GetGuiResources(IntPtr process, uint flags);
     public static uint GuiObjects(IntPtr process, uint kind) { return GetGuiResources(process,kind); }
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    private struct NotifyData {
+        public uint Size; public IntPtr Window; public uint Id, Flags, Callback; public IntPtr Icon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string Tip;
+        public uint State, StateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=256)] public string Info;
+        public uint Version;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=64)] public string Title;
+        public uint InfoFlags; public Guid Guid; public IntPtr Balloon;
+    }
+    [DllImport("shell32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    private static extern bool Shell_NotifyIconW(uint action, ref NotifyData data);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    private static extern IntPtr CreateWindowExW(uint exStyle,string cls,string name,uint style,int x,int y,int width,int height,IntPtr parent,IntPtr menu,IntPtr instance,IntPtr param);
+    [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr window);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern IntPtr LoadIconW(IntPtr instance,IntPtr name);
+    public static string ReferenceTrayDiagnostic() {
+        var window=CreateWindowExW(0,"STATIC","Everon disposable Shell diagnostic",0x80000000u,0,0,1,1,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);
+        if(window==IntPtr.Zero) return "Reference HWND failed: "+Marshal.GetLastWin32Error();
+        var data=new NotifyData{Size=(uint)Marshal.SizeOf(typeof(NotifyData)),Window=window,Id=1,Flags=7,Callback=0x8002,
+            Icon=LoadIconW(IntPtr.Zero,new IntPtr(32512)),Tip="Everon test",Info="",Title=""};
+        bool added=false;
+        try {
+            if(data.Icon==IntPtr.Zero) return "Reference stock icon load failed";
+            added=Shell_NotifyIconW(0,ref data);
+            int addError=Marshal.GetLastWin32Error();
+            if(!added) return "Reference NIM_ADD failed: "+addError+"; cbSize="+data.Size;
+            data.Flags=0;data.Version=4;
+            bool version=Shell_NotifyIconW(4,ref data);
+            int versionError=Marshal.GetLastWin32Error();
+            int rect=TrayResult(window);
+            for(int i=0;i<20 && rect!=0;i++){System.Threading.Thread.Sleep(100);rect=TrayResult(window);}
+            return String.Format("Reference NIM_ADD={0}; NIM_SETVERSION={1} (last error {2}); rectangle=0x{3:X8}; cbSize={4}",added,version,versionError,rect,data.Size);
+        } finally {
+            if(added){data.Flags=0;Shell_NotifyIconW(2,ref data);}
+            DestroyWindow(window);
+        }
+    }
     public static int TrayResult(IntPtr window) {
         var id = new Identifier { Size=(uint)Marshal.SizeOf(typeof(Identifier)), Window=window, Id=1,
             Guid=Guid.Empty };
@@ -442,6 +481,21 @@ function Test-LanguageAutoStart($process, [IntPtr]$window, [string]$exe) {
     return [ordered]@{ allSixNativeLabels='PASS'; cancel='PASS'; accept='PASS'; quotedPath='PASS'; disable='PASS'; externalRefresh='PASS' }
 }
 
+function Wait-OwnedTray($process, [IntPtr]$window) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $hr = 0
+    do {
+        if ($process.HasExited) { throw "Application exited before tray became ready: $($process.ExitCode)" }
+        if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id)) { throw 'Tray window owner changed' }
+        $hr = [EveronRuntimeProbe]::TrayResult($window)
+        if ($hr -eq 0 -and [EveronRuntimeProbe]::Responsive($window,$process.Id)) { return }
+        Start-Sleep -Milliseconds 100
+    } while ($clock.ElapsedMilliseconds -lt 15000)
+    $diagnostic = [EveronRuntimeProbe]::DescribeWindows($process.Id)
+    $reference = [EveronRuntimeProbe]::ReferenceTrayDiagnostic()
+    throw ('Native tray unavailable: HRESULT=0x{0:X8}; process architecture={1}; OS architecture={2}; {3}; {4}' -f $hr,
+        [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture,[Runtime.InteropServices.RuntimeInformation]::OSArchitecture,$diagnostic,$reference)
+}
 function Wait-OwnedMain($process) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
@@ -641,8 +695,8 @@ function Test-OwnedTrayMenu($process, [IntPtr]$window, $checks) {
             throw "Lifecycle callback failed: $($event.name)"
         }
         Wait-Responsive $process $window
-        if ([EveronRuntimeProbe]::TrayResult($window) -ne 0 -or
-            (Get-ItemPropertyValue $key -Name Enabled) -ne 1 -or
+        Wait-OwnedTray $process $window
+        if ((Get-ItemPropertyValue $key -Name Enabled) -ne 1 -or
             (Get-ItemPropertyValue $key -Name TimerMode) -ne 1 -or
             (Get-ItemPropertyValue $key -Name TimerDuration) -ne 120 -or
             (Get-ItemPropertyValue $key -Name TimerEndUtc) -ne $deadlineBeforeCallbacks) {
@@ -744,7 +798,7 @@ function Test-TrayHotkeyLifecycle([string]$exe) {
             throw 'Expected native global hotkey registration conflict while Everon owns it'
         }
         $result.checks.nativeRegistration = 'PASS'
-        if ([EveronRuntimeProbe]::TrayResult($window) -ne 0) { throw 'Native tray rectangle unavailable' }
+        Wait-OwnedTray $process $window
         $result.checks.trayRegistered = 'PASS'
         if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
             -not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x10400)) {
@@ -831,7 +885,7 @@ function Measure-Runtime($exe) {
         $started = $process.Start()
         if (-not $started) { throw 'Runtime measurement process start failed' }
         $window = Wait-OwnedMain $process
-        if ([EveronRuntimeProbe]::TrayResult($window) -ne 0) { throw 'Runtime measurement tray unavailable' }
+        Wait-OwnedTray $process $window
         $clock.Stop()
         $result.startupToTrayMs = $clock.Elapsed.TotalMilliseconds
         $result.disabled = Measure-Idle $process $window
@@ -848,7 +902,7 @@ function Measure-Runtime($exe) {
                 throw 'Cannot deliver TaskbarCreated to owned window'
             }
             Wait-Responsive $process $window
-            if ([EveronRuntimeProbe]::TrayResult($window) -ne 0) { throw 'Tray recreation failed' }
+            Wait-OwnedTray $process $window
             $dialog = Open-OwnedSettings $process $window
             Close-OwnedSettings $process $window $dialog $false
             if ($i -eq 4) { $result.warm = Get-RuntimeSample $process }
@@ -897,7 +951,7 @@ try {
         $started = $process.Start()
         if (-not $started) { throw 'Application start failed' }
         $window = Wait-OwnedMain $process
-        if ([EveronRuntimeProbe]::TrayResult($window) -ne 0) { throw 'Native tray registration failed' }
+        Wait-OwnedTray $process $window
         $settingsChecks = Test-SettingsLifecycle $process $window $exe
         $settingsChecks.languageAutoStart = Test-LanguageAutoStart $process $window $exe
         $settingsChecks.timerModeTransitions = Test-TimerModeTransitions $process $window
