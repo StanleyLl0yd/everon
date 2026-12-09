@@ -9,6 +9,7 @@ const dialogs = @import("dialogs.zig");
 const update = @import("update_check.zig");
 const manifest = @import("update_manifest.zig");
 const schedule = @import("update_schedule.zig");
+const install = @import("update_stage.zig");
 const H = a.Handle;
 const w = a.w;
 const class = w("EveronMainWindow");
@@ -502,6 +503,14 @@ fn proc(hwnd: H,msg: u32,wp: usize,lp: isize) callconv(.c) isize {
     }
 }
 pub fn main() u8 {
+    const current = manifest.parseVersion(l.version) catch unreachable;
+    const startup = install.startup();
+    switch (startup) {
+        .invalid => return 1,
+        .helper => |handles| return if (install.runHelper(handles,current)) 0 else 1,
+        .ready => |handles| if (!install.validateReady(handles,current)) return 1,
+        .normal => if (!install.waitForUpdateGate()) return 1,
+    }
     _ = SetCurrentProcessExplicitAppUserModelID(w("Everon"));
     const mutex = CreateMutexW(null,1,w("Local\\Everon_SingleInstance_Mutex")) orelse return 1;
     const already = GetLastError()==183;
@@ -543,6 +552,7 @@ pub fn main() u8 {
     app.registerHotkey();
     app.apply(true);
     app.restoreUpdates();
+    if (startup == .ready and !install.acknowledgeReady(startup.ready,current)) return 1;
     var message: Msg = undefined;
     while (true) {
         const result = GetMessageW(&message,null,0,0);

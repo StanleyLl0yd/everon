@@ -167,7 +167,7 @@ fn createPrivateRoot(parent: *const Path, token: H) !struct { path: Path, handle
     errdefer _ = RemoveDirectoryW(root.slice().ptr);
     // Keep a handle without FILE_SHARE_DELETE so the staging directory cannot
     // be renamed or substituted during preparation.
-    const handle = CreateFileW(root.slice().ptr,0x80,3,null,3,0x02200000,null);
+    const handle = CreateFileW(root.slice().ptr,0x20080,3,null,3,0x02200000,null);
     if (handle == invalid_handle or handle == null) return error.CreateStage;
     errdefer _ = CloseHandle(handle);
     const info = try information(handle);
@@ -315,7 +315,7 @@ pub const Stage = struct {
     }
     pub fn discard(self: *Stage) void {
         // Only these known created names, never recursive arbitrary deletion.
-        for ([_][:0]const u16{w("candidate.exe"),w("manifest.txt"),w("manifest.sig")}) |name| {
+        for ([_][:0]const u16{w("candidate.exe"),w("manifest.txt"),w("manifest.sig"),w("helper.exe")}) |name| {
             const file = self.root.child(name) catch continue;
             _ = DeleteFileW(file.slice().ptr);
         }
@@ -452,4 +452,475 @@ test "native replacement keeps backup and rollback restores exact original bytes
     try replaceWithBackup(&original,&backup,&rejected,installed,retained);
     try std.testing.expect(matchesSnapshot(try snapshot(&original,root.info.volume),old));
     try std.testing.expect(matchesSnapshot(try snapshot(&rejected,root.info.volume),next));
+}
+
+const gate_name = w("Local\\Everon_UpdateInProgress");
+const helper_flag = w("--everon-update-helper-v1");
+const ready_flag = w("--everon-update-ready-v1");
+const StartupInfo = extern struct {
+    cb: u32,
+    reserved: ?[*:0]u16 = null, desktop: ?[*:0]u16 = null, title: ?[*:0]u16 = null,
+    x: u32 = 0, y: u32 = 0, x_size: u32 = 0, y_size: u32 = 0,
+    x_chars: u32 = 0, y_chars: u32 = 0, fill: u32 = 0, flags: u32 = 0,
+    show: u16 = 0, reserved_size: u16 = 0, reserved_bytes: ?[*]u8 = null,
+    input: H = null, output: H = null, err: H = null,
+};
+const StartupInfoEx = extern struct { startup: StartupInfo, attributes: ?*anyopaque = null };
+const ProcessInfo = extern struct { process: H, thread: H, pid: u32, tid: u32 };
+const ProcessEntry = extern struct {
+    size: u32 = @sizeOf(ProcessEntry), usage: u32 = 0, pid: u32 = 0, heap: usize = 0,
+    module: u32 = 0, threads: u32 = 0, parent: u32 = 0, priority: i32 = 0, flags: u32 = 0,
+    executable: [260]u16 = @splat(0),
+};
+const Acl = extern struct { revision: u8, unused: u8, size: u16, count: u16, reserved: u16 };
+const Ace = extern struct { kind: u8, flags: u8, size: u16, mask: u32 };
+extern "kernel32" fn GetCommandLineW() callconv(.c) a.Wide;
+extern "shell32" fn CommandLineToArgvW(a.Wide,*i32) callconv(.c) ?[*]a.Wide;
+extern "kernel32" fn GetCurrentProcessId() callconv(.c) u32;
+extern "kernel32" fn GetProcessId(H) callconv(.c) u32;
+extern "kernel32" fn QueryFullProcessImageNameW(H,u32,[*]u16,*u32) callconv(.c) i32;
+extern "kernel32" fn CreateToolhelp32Snapshot(u32,u32) callconv(.c) H;
+extern "kernel32" fn Process32FirstW(H,*ProcessEntry) callconv(.c) i32;
+extern "kernel32" fn Process32NextW(H,*ProcessEntry) callconv(.c) i32;
+extern "kernel32" fn DuplicateHandle(H,H,H,*H,u32,i32,u32) callconv(.c) i32;
+extern "kernel32" fn InitializeProcThreadAttributeList(?*anyopaque,u32,u32,*usize) callconv(.c) i32;
+extern "kernel32" fn UpdateProcThreadAttribute(?*anyopaque,u32,usize,?*const anyopaque,usize,?*anyopaque,?*usize) callconv(.c) i32;
+extern "kernel32" fn DeleteProcThreadAttributeList(?*anyopaque) callconv(.c) void;
+extern "kernel32" fn CreateProcessW(a.Wide,[*:0]u16,?*anyopaque,?*anyopaque,i32,u32,?*anyopaque,?a.Wide,*StartupInfo,*ProcessInfo) callconv(.c) i32;
+extern "kernel32" fn CreateEventW(?*const SecurityAttributes,i32,i32,?a.Wide) callconv(.c) H;
+extern "kernel32" fn OpenEventW(u32,i32,a.Wide) callconv(.c) H;
+extern "kernel32" fn SetEvent(H) callconv(.c) i32;
+extern "kernel32" fn WaitForSingleObject(H,u32) callconv(.c) u32;
+extern "kernel32" fn WaitForMultipleObjects(u32,[*]const H,i32,u32) callconv(.c) u32;
+extern "kernel32" fn TerminateProcess(H,u32) callconv(.c) i32;
+extern "kernel32" fn CreateThread(?*anyopaque,usize,*const fn (?*anyopaque) callconv(.c) u32,?*anyopaque,u32,?*u32) callconv(.c) H;
+extern "kernel32" fn MoveFileExW(a.Wide,a.Wide,u32) callconv(.c) i32;
+extern "advapi32" fn GetSecurityInfo(H,u32,u32,*?*anyopaque,?*?*anyopaque,*?*Acl,?*?*Acl,*?*anyopaque) callconv(.c) u32;
+extern "advapi32" fn GetSecurityDescriptorControl(?*anyopaque,*u16,*u32) callconv(.c) i32;
+extern "advapi32" fn GetAce(*Acl,u32,*?*Ace) callconv(.c) i32;
+extern "advapi32" fn EqualSid(?*anyopaque,?*anyopaque) callconv(.c) i32;
+extern "advapi32" fn CreateWellKnownSid(u32,?*anyopaque,*anyopaque,*u32) callconv(.c) i32;
+
+fn closeHandles(handles: []const H) void {
+    for (handles) |handle| if (handle != null) { _ = CloseHandle(handle); };
+}
+fn duplicate(handle: H,access: u32,same: bool) !H {
+    var result: H = null;
+    const process = GetCurrentProcess();
+    if (DuplicateHandle(process,handle,process,&result,access,1,if (same) 2 else 0)==0 or result==null)
+        return error.ProcessBinding;
+    return result;
+}
+fn parentPath(path: *const Path) !Path {
+    var result = path.*;
+    result.len = std.mem.lastIndexOfScalar(u16,path.slice(),'\\') orelse return error.InvalidPath;
+    result.data[result.len] = 0;
+    return result;
+}
+fn validStageName(root: *const Path,original: *const Path) bool {
+    const parent = parentPath(root) catch return false;
+    const expected = parentPath(original) catch return false;
+    if (!equalPath(parent.slice(),expected.slice())) return false;
+    const name = root.slice()[parent.len+1..];
+    const prefix = w(".everon-update-");
+    if (name.len!=prefix.len+32 or !std.mem.startsWith(u16,name,prefix)) return false;
+    for (name[prefix.len..]) |c| if (!((c>='0' and c<='9') or (c>='a' and c<='f'))) return false;
+    return true;
+}
+fn safeAcl(handle: H,token: H,private: bool) bool {
+    var storage: [512]u8 align(@alignOf(TokenUser)) = undefined;
+    var size: u32 = 0;
+    if (GetTokenInformation(token,1,&storage,storage.len,&size)==0 or size<@sizeOf(TokenUser)) return false;
+    const user: *const TokenUser = @ptrCast(&storage);
+    var system: [68]u8 align(4) = undefined;
+    var admins: [68]u8 align(4) = undefined;
+    size = system.len;
+    if (CreateWellKnownSid(22,null,&system,&size)==0) return false;
+    size = admins.len;
+    if (CreateWellKnownSid(26,null,&admins,&size)==0) return false;
+    var owner: ?*anyopaque = null;
+    var dacl: ?*Acl = null;
+    var descriptor: ?*anyopaque = null;
+    if (GetSecurityInfo(handle,1,5,&owner,null,&dacl,null,&descriptor)!=0) return false;
+    defer _ = LocalFree(descriptor);
+    const acl = dacl orelse return false;
+    if (owner==null or user.sid==null) return false;
+    const user_owner = EqualSid(owner,user.sid)!=0;
+    if (!user_owner and (private or (EqualSid(owner,&system)==0 and EqualSid(owner,&admins)==0))) return false;
+    var control: u16 = 0;
+    var revision: u32 = 0;
+    if (GetSecurityDescriptorControl(descriptor,&control,&revision)==0) return false;
+    if (private and (control&0x1000==0 or acl.count!=2)) return false;
+    var seen_user = false;
+    var seen_system = false;
+    for (0..acl.count) |i| {
+        var entry: ?*Ace = null;
+        if (GetAce(acl,@intCast(i),&entry)==0) return false;
+        const ace = entry orelse return false;
+        if (!private and (ace.flags&8!=0 or ace.kind==1)) continue;
+        if (ace.kind!=0 or ace.size<16) return false;
+        const sid: *anyopaque = @ptrFromInt(@intFromPtr(ace)+@sizeOf(Ace));
+        const is_user = EqualSid(sid,user.sid)!=0;
+        const is_system = EqualSid(sid,&system)!=0;
+        if (private) {
+            if (ace.flags!=3 or ace.mask!=0x1f01ff or (!is_user and !is_system)) return false;
+            seen_user = seen_user or is_user;
+            seen_system = seen_system or is_system;
+        } else if (ace.mask&0x500d0156!=0 and !is_user and !is_system and EqualSid(sid,&admins)==0) return false;
+    }
+    return !private or (seen_user and seen_system);
+}
+fn lockParent(original: *const Path,volume: u32,token: H) !H {
+    var parent = try parentPath(original);
+    if (parent.len==6) try parent.add(w("\\"));
+    const handle = CreateFileW(parent.slice().ptr,0x20080,3,null,3,0x02200000,null);
+    if (handle==null or handle==invalid_handle) return error.InvalidPath;
+    errdefer _ = CloseHandle(handle);
+    const info = try information(handle);
+    const canonical = try canonicalHandlePath(handle);
+    if (info.attributes&0x10==0 or info.volume!=volume or !equalPath(parent.slice(),canonical.slice()) or !safeAcl(handle,token,false))
+        return error.Security;
+    return handle;
+}
+fn processPath(process: H) !Path {
+    var raw: Path = .{};
+    var n: u32 = raw.data.len;
+    if (QueryFullProcessImageNameW(process,0,&raw.data,&n)==0 or n==0 or n>=raw.data.len) return error.ProcessBinding;
+    return extendedLocalPath(raw.data[0..n]);
+}
+fn parentProcessId() u32 {
+    const list = CreateToolhelp32Snapshot(2,0);
+    if (list==null or list==invalid_handle) return 0;
+    defer _ = CloseHandle(list);
+    var entry: ProcessEntry = .{};
+    if (Process32FirstW(list,&entry)==0) return 0;
+    while (true) {
+        if (entry.pid==GetCurrentProcessId()) return entry.parent;
+        if (Process32NextW(list,&entry)==0) return 0;
+    }
+}
+fn appendHandle(command: *Path,handle: H) !void {
+    var value = @intFromPtr(handle orelse return error.ProcessBinding);
+    var digits: [20]u16 = undefined;
+    var at: usize = digits.len;
+    while (true) {
+        at-=1;
+        digits[at]=@as(u16,@intCast(value%10))+'0';
+        value/=10;
+        if (value==0) break;
+    }
+    try command.add(w(" "));
+    try command.add(digits[at..]);
+}
+fn parseHandle(text: []const u16) H {
+    if (text.len==0 or text.len>20) return null;
+    var value: usize = 0;
+    for (text) |c| {
+        if (c<'0' or c>'9') return null;
+        const digit: usize = c-'0';
+        if (value>(std.math.maxInt(usize)-digit)/10) return null;
+        value=value*10+digit;
+    }
+    if (value==0 or value==std.math.maxInt(usize)) return null;
+    return @ptrFromInt(value);
+}
+pub const Startup = union(enum) { normal, invalid, helper: [6]H, ready: [4]H };
+fn parseHandles(comptime count: usize,args: [*]a.Wide) ?[count]H {
+    var result: [count]H = @splat(null);
+    for (&result,0..) |*handle,i| {
+        handle.* = parseHandle(std.mem.span(args[i])) orelse return null;
+        for (result[0..i]) |earlier| if (earlier==handle.*) return null;
+    }
+    return result;
+}
+pub fn startup() Startup {
+    var argc: i32 = 0;
+    const args = CommandLineToArgvW(GetCommandLineW(),&argc) orelse return .invalid;
+    defer _ = LocalFree(@ptrCast(args));
+    if (argc<2) return .normal;
+    const flag = std.mem.span(args[1]);
+    if (std.mem.eql(u16,flag,helper_flag)) {
+        if (argc!=8) return .invalid;
+        return .{.helper=parseHandles(6,args+2) orelse return .invalid};
+    }
+    if (std.mem.eql(u16,flag,ready_flag)) {
+        if (argc!=6) return .invalid;
+        return .{.ready=parseHandles(4,args+2) orelse return .invalid};
+    }
+    return .normal;
+}
+fn spawnProcess(path: *const Path,flag: []const u16,handles: []const H) !ProcessInfo {
+    var command: Path = .{};
+    try command.add(w("\""));
+    try command.add(path.slice());
+    try command.add(w("\""));
+    if (flag.len!=0) { try command.add(w(" ")); try command.add(flag); }
+    for (handles) |handle| try appendHandle(&command,handle);
+    var info: ProcessInfo = undefined;
+    var setup: StartupInfoEx = .{.startup=.{.cb=@sizeOf(StartupInfo)}};
+    if (handles.len==0) {
+        if (CreateProcessW(path.slice().ptr,command.data[0..command.len :0].ptr,null,null,0,0,null,null,&setup.startup,&info)==0)
+            return error.LaunchFailed;
+    } else {
+        var size: usize = 0;
+        _ = InitializeProcThreadAttributeList(null,1,0,&size);
+        if (size==0) return error.ProcessBinding;
+        const buffer = try std.heap.page_allocator.alloc(u8,size);
+        defer std.heap.page_allocator.free(buffer);
+        setup.startup.cb=@sizeOf(StartupInfoEx);
+        setup.attributes=@ptrCast(buffer.ptr);
+        if (InitializeProcThreadAttributeList(setup.attributes,1,0,&size)==0) return error.ProcessBinding;
+        defer DeleteProcThreadAttributeList(setup.attributes);
+        if (UpdateProcThreadAttribute(setup.attributes,0,0x00020002,@ptrCast(handles.ptr),handles.len*@sizeOf(H),null,null)==0 or
+            CreateProcessW(path.slice().ptr,command.data[0..command.len :0].ptr,null,null,1,0x80000,null,null,&setup.startup,&info)==0)
+            return error.LaunchFailed;
+    }
+    _ = CloseHandle(info.thread);
+    info.thread=null;
+    return info;
+}
+pub fn waitForUpdateGate() bool {
+    const gate = OpenEventW(0x100000,0,gate_name) orelse return GetLastError()==2;
+    defer _ = CloseHandle(gate);
+    return WaitForSingleObject(gate,60000)==0;
+}
+fn createGate(token: H) !H {
+    const descriptor = try privateDescriptor(token);
+    defer _ = LocalFree(descriptor);
+    const attributes: SecurityAttributes = .{.descriptor=descriptor};
+    const gate = CreateEventW(&attributes,1,0,gate_name) orelse return error.ProcessBinding;
+    if (GetLastError()==183) { _ = CloseHandle(gate); return error.UpdateBusy; }
+    return gate;
+}
+fn event() !H { return CreateEventW(null,1,0,null) orelse error.ProcessBinding; }
+fn processStillAt(process: H,path: *const Path) bool {
+    if (WaitForSingleObject(process,0)!=258) return false;
+    const actual = processPath(process) catch return false;
+    return equalPath(actual.slice(),path.slice());
+}
+fn platform() protocol.Platform {
+    return switch (builtin.cpu.arch) { .x86_64=>.windows_x64,.aarch64=>.windows_arm64,else=>unreachable };
+}
+fn assetMatchesSnapshot(asset: protocol.Asset,file: FileSnapshot) bool {
+    return asset.size==file.size and std.mem.eql(u8,&asset.sha256,&file.sha256);
+}
+fn boundRoot(root_handle: H,original: *const Path,volume: u32,token: H) !Path {
+    const root = try canonicalHandlePath(root_handle);
+    const info = try information(root_handle);
+    if (info.attributes&0x10==0 or info.volume!=volume or !validStageName(&root,original) or !safeAcl(root_handle,token,true))
+        return error.Security;
+    return root;
+}
+
+// Worker-only after explicit install approval. The stage must remain intact
+// and the original app must exit normally only after this succeeds.
+pub fn startHelper(stage: *const Stage,current: protocol.Version) !void {
+    const token = try currentToken();
+    defer _ = CloseHandle(token);
+    try refuseElevation(token);
+    _ = try stage.reauthenticate(current);
+    _ = try boundRoot(stage.root_handle,&stage.original,stage.original_info.volume,token);
+    const parent = try lockParent(&stage.original,stage.original_info.volume,token);
+    defer _ = CloseHandle(parent);
+    const gate = try createGate(token);
+    defer _ = CloseHandle(gate);
+    var authorized = false;
+    defer if (!authorized) { _ = SetEvent(gate); };
+    const old = try readBound(&stage.original,stage.original_info.volume,protocol.max_asset_bytes);
+    defer old.deinit();
+    if (!sameFile(old.info,stage.original_info) or !protocol.validWindowsPayload(old.bytes,platform())) return error.FileIdentity;
+    const helper = try stage.root.child(w("helper.exe"));
+    try writeExclusive(&helper,old.bytes,digest(old.bytes));
+    defer if (!authorized) { _ = DeleteFileW(helper.slice().ptr); };
+    const ready = try event();
+    defer _ = CloseHandle(ready);
+    const commit = try event();
+    defer _ = CloseHandle(commit);
+    var inherited: [6]H = @splat(null);
+    defer closeHandles(&inherited);
+    inherited[0]=try duplicate(GetCurrentProcess(),0x101000,false);
+    inherited[1]=try duplicate(stage.original_handle,0,true);
+    inherited[2]=try duplicate(stage.root_handle,0,true);
+    inherited[3]=try duplicate(ready,0,true);
+    inherited[4]=try duplicate(commit,0,true);
+    inherited[5]=try duplicate(gate,0,true);
+    const child = try spawnProcess(&helper,helper_flag,&inherited);
+    defer _ = CloseHandle(child.process);
+    const waiting = [_]H{ready,child.process};
+    if (WaitForMultipleObjects(waiting.len,&waiting,0,15000)!=0 or !processStillAt(child.process,&helper) or SetEvent(commit)==0) {
+        _ = WaitForSingleObject(child.process,6000);
+        return error.ProcessBinding;
+    }
+    authorized=true;
+}
+fn recoverOriginal(original: *const Path,backup: *const Path,rejected: *const Path,old: FileSnapshot,next: FileSnapshot) bool {
+    if (snapshot(original,old.info.volume)) |actual| {
+        if (matchesSnapshot(actual,old)) return true;
+        if (!matchesSnapshot(actual,next)) return false;
+        const retained = snapshot(backup,old.info.volume) catch return false;
+        if (!matchesSnapshot(retained,old)) return false;
+        replaceWithBackup(original,backup,rejected,actual,retained) catch return false;
+    } else |_| {
+        if (GetFileAttributesW(original.slice().ptr)!=0xffffffff or GetLastError()!=2) return false;
+        const retained = snapshot(backup,old.info.volume) catch return false;
+        if (!matchesSnapshot(retained,old) or MoveFileExW(backup.slice().ptr,original.slice().ptr,0)==0) return false;
+    }
+    const restored = snapshot(original,old.info.volume) catch return false;
+    return matchesSnapshot(restored,old);
+}
+fn restartOriginal(original: *const Path) void {
+    const child = spawnProcess(original,&.{},&.{}) catch return;
+    _ = CloseHandle(child.process);
+}
+const LaunchResult = enum { ready, failed_stopped, uncertain };
+fn launchNew(stage: *const Stage,next: FileSnapshot) LaunchResult {
+    const ready = event() catch return .failed_stopped;
+    defer _ = CloseHandle(ready);
+    const cleanup = event() catch return .failed_stopped;
+    defer _ = CloseHandle(cleanup);
+    var inherited: [4]H = @splat(null);
+    defer closeHandles(&inherited);
+    inherited[0]=duplicate(ready,0,true) catch return .failed_stopped;
+    inherited[1]=duplicate(cleanup,0,true) catch return .failed_stopped;
+    inherited[2]=duplicate(GetCurrentProcess(),0x101000,false) catch return .failed_stopped;
+    inherited[3]=duplicate(stage.root_handle,0,true) catch return .failed_stopped;
+    const child = spawnProcess(&stage.original,ready_flag,&inherited) catch return .failed_stopped;
+    defer _ = CloseHandle(child.process);
+    const waiting = [_]H{ready,child.process};
+    if (WaitForMultipleObjects(waiting.len,&waiting,0,30000)==0 and processStillAt(child.process,&stage.original)) {
+        const installed = snapshot(&stage.original,next.info.volume) catch return .uncertain;
+        if (!matchesSnapshot(installed,next) or SetEvent(cleanup)==0) return .uncertain;
+        return .ready;
+    }
+    if (WaitForSingleObject(child.process,0)==0) return .failed_stopped;
+    // Only the process created by this transaction may be stopped.
+    if (!processStillAt(child.process,&stage.original) or TerminateProcess(child.process,1)==0 or
+        WaitForSingleObject(child.process,10000)!=0) return .uncertain;
+    return .failed_stopped;
+}
+pub fn runHelper(input: [6]H,current: protocol.Version) bool {
+    var handles = input;
+    defer closeHandles(&handles);
+    const token = currentToken() catch return false;
+    defer _ = CloseHandle(token);
+    refuseElevation(token) catch return false;
+    const parent_process=handles[0];
+    const parent_pid=GetProcessId(parent_process);
+    if (parent_pid==0 or parent_pid!=parentProcessId()) return false;
+    const original_path=canonicalHandlePath(handles[1]) catch return false;
+    const original_info=information(handles[1]) catch return false;
+    if (!processStillAt(parent_process,&original_path) or original_info.links!=1 or original_info.attributes&(0x10|1)!=0) return false;
+    const root=boundRoot(handles[2],&original_path,original_info.volume,token) catch return false;
+    var stage: Stage = .{.original=original_path,.original_handle=handles[1],.original_info=original_info,.root=root,.root_handle=handles[2]};
+    const parent=lockParent(&stage.original,original_info.volume,token) catch return false;
+    defer _ = CloseHandle(parent);
+    const helper_path=stage.root.child(w("helper.exe")) catch return false;
+    const own=currentExecutable() catch return false;
+    defer _ = CloseHandle(own.handle);
+    if (!equalPath(own.path.slice(),helper_path.slice())) return false;
+    const old=snapshot(&stage.original,original_info.volume) catch return false;
+    const helper=snapshot(&helper_path,original_info.volume) catch return false;
+    if (!sameFile(old.info,original_info) or !matchesSnapshot(old,helper) or !sameFile(helper.info,own.info)) return false;
+    const verified=stage.reauthenticate(current) catch return false;
+    const candidate=stage.root.child(w("candidate.exe")) catch return false;
+    const backup=stage.root.child(w("backup.exe")) catch return false;
+    const rejected=stage.root.child(w("rejected.exe")) catch return false;
+    const next=snapshot(&candidate,original_info.volume) catch return false;
+    if (!assetMatchesSnapshot(verified.assets[@intFromEnum(platform())],next)) return false;
+    if (WaitForSingleObject(handles[3],0)!=258 or WaitForSingleObject(handles[4],0)!=258 or
+        WaitForSingleObject(handles[5],0)!=258) return false;
+    defer _ = SetEvent(handles[5]);
+    if (SetEvent(handles[3])==0 or WaitForSingleObject(handles[4],5000)!=0 or WaitForSingleObject(parent_process,30000)!=0) return false;
+    // Reauthenticate the actual disk bytes after confirmed original-process exit.
+    var may_recover=true;
+    var installed=false;
+    defer if (!installed and may_recover and recoverOriginal(&stage.original,&backup,&rejected,old,next)) restartOriginal(&stage.original);
+    const again=stage.reauthenticate(current) catch return false;
+    if (!std.mem.eql(u16,&again.version,&verified.version) or !std.mem.eql(u8,&again.commit,&verified.commit) or
+        !assetMatchesSnapshot(again.assets[@intFromEnum(platform())],next)) return false;
+    unchangedFile(&stage.original,old) catch return false;
+    unchangedFile(&candidate,next) catch return false;
+    _ = CloseHandle(handles[1]);
+    handles[1]=null;
+    stage.original_handle=null;
+    replaceWithBackup(&stage.original,&candidate,&backup,old,next) catch return false;
+    switch (launchNew(&stage,next)) {
+        .ready => { installed=true; return true; },
+        .failed_stopped => return false,
+        .uncertain => { may_recover=false; return false; },
+    }
+}
+fn verifiedInstalled(root: *const Path,original: *const Path,volume: u32,current: protocol.Version) bool {
+    const metadata_path=root.child(w("manifest.txt")) catch return false;
+    const signature_path=root.child(w("manifest.sig")) catch return false;
+    const metadata=readBound(&metadata_path,volume,1024) catch return false;
+    defer metadata.deinit();
+    const signature=readBound(&signature_path,volume,384) catch return false;
+    defer signature.deinit();
+    const verified=protocol.authenticatePinned(metadata.bytes,signature.bytes,.{0,0,0}) catch return false;
+    if (!std.mem.eql(u16,&verified.version,&current)) return false;
+    const asset=verified.assets[@intFromEnum(platform())];
+    const installed=readBound(original,volume,asset.size) catch return false;
+    defer installed.deinit();
+    return protocol.matchesAsset(installed.bytes,asset) and protocol.validWindowsPayload(installed.bytes,platform());
+}
+pub fn validateReady(input: [4]H,current: protocol.Version) bool {
+    const token=currentToken() catch return false;
+    defer _ = CloseHandle(token);
+    refuseElevation(token) catch return false;
+    const original=currentExecutable() catch return false;
+    defer _ = CloseHandle(original.handle);
+    const root=boundRoot(input[3],&original.path,original.info.volume,token) catch return false;
+    const helper=root.child(w("helper.exe")) catch return false;
+    return GetProcessId(input[2])!=0 and GetProcessId(input[2])==parentProcessId() and
+        processStillAt(input[2],&helper) and WaitForSingleObject(input[0],0)==258 and
+        WaitForSingleObject(input[1],0)==258 and verifiedInstalled(&root,&original.path,original.info.volume,current);
+}
+const ReadyContext = struct { handles: [4]H, current: protocol.Version };
+fn cleanupWorker(raw: ?*anyopaque) callconv(.c) u32 {
+    const context: *ReadyContext = @ptrCast(@alignCast(raw orelse return 1));
+    var handles=context.handles;
+    const current=context.current;
+    std.heap.page_allocator.destroy(context);
+    defer closeHandles(&handles);
+    if (WaitForSingleObject(handles[1],60000)!=0 or WaitForSingleObject(handles[2],30000)!=0) return 1;
+    const token=currentToken() catch return 1;
+    defer _ = CloseHandle(token);
+    refuseElevation(token) catch return 1;
+    const original=currentExecutable() catch return 1;
+    defer _ = CloseHandle(original.handle);
+    const root=boundRoot(handles[3],&original.path,original.info.volume,token) catch return 1;
+    const parent=lockParent(&original.path,original.info.volume,token) catch return 1;
+    defer _ = CloseHandle(parent);
+    if (!verifiedInstalled(&root,&original.path,original.info.volume,current)) return 1;
+    for ([_][:0]const u16{w("helper.exe"),w("backup.exe"),w("candidate.exe"),w("manifest.txt"),w("manifest.sig")}) |name| {
+        const file=root.child(name) catch return 1;
+        if (DeleteFileW(file.slice().ptr)==0 and GetLastError()!=2) return 1;
+    }
+    _ = CloseHandle(handles[3]);
+    handles[3]=null;
+    return if (RemoveDirectoryW(root.slice().ptr)!=0) 0 else 1;
+}
+pub fn acknowledgeReady(input: [4]H,current: protocol.Version) bool {
+    const context=std.heap.page_allocator.create(ReadyContext) catch return false;
+    context.*=.{.handles=input,.current=current};
+    const thread=CreateThread(null,0,cleanupWorker,context,0,null) orelse {
+        std.heap.page_allocator.destroy(context);
+        return false;
+    };
+    _ = CloseHandle(thread);
+    return SetEvent(input[0])!=0;
+}
+test "internal updater handles and stage names are strictly bounded" {
+    try std.testing.expect(parseHandle(w("0"))==null);
+    try std.testing.expect(parseHandle(w("18446744073709551616"))==null);
+    try std.testing.expect(parseHandle(w("1x"))==null);
+    try std.testing.expectEqual(@as(usize,42),@intFromPtr(parseHandle(w("42")).?));
+    const original=try extendedLocalPath(w("C:\\Users\\Test\\Renamed Everon.exe"));
+    const root=try extendedLocalPath(w("C:\\Users\\Test\\.everon-update-0123456789abcdef0123456789abcdef"));
+    const foreign=try extendedLocalPath(w("C:\\Users\\Other\\.everon-update-0123456789abcdef0123456789abcdef"));
+    try std.testing.expect(validStageName(&root,&original));
+    try std.testing.expect(!validStageName(&foreign,&original));
+    const launch=&startHelper;
+    std.mem.doNotOptimizeAway(launch);
 }

@@ -291,8 +291,8 @@ $relocations = Get-RelocationEvidence $bytes $pe
 $dlls = @(Select-String -Path $report -Pattern '^\s+([A-Za-z0-9_.-]+\.dll)\s*$' |
     ForEach-Object { $_.Matches[0].Groups[1].Value.ToLowerInvariant() } | Sort-Object -Unique)
 $crt = @($dlls | Where-Object { $_ -match '^(msvcrt|msvcp.*|vcruntime.*|ucrtbase.*|api-ms-win-crt-.*|libc.*)\.dll$' })
-# WinHTTP is the native HTTPS transport for the signed updater.
-$allowed = @('advapi32.dll','comctl32.dll','gdi32.dll','kernel32.dll','ntdll.dll','shell32.dll','user32.dll','winhttp.dll')
+# WinHTTP and CNG are the native HTTPS and cryptographic APIs for the signed updater.
+$allowed = @('advapi32.dll','bcrypt.dll','comctl32.dll','gdi32.dll','kernel32.dll','ntdll.dll','shell32.dll','user32.dll','winhttp.dll')
 $unexpected = @($dlls | Where-Object { $_ -notin $allowed })
 $manifestPath = Join-Path $EvidenceDir "Everon.manifest.xml"
 & $mt -nologo "-inputresource:$file;#1" "-out:$manifestPath"
