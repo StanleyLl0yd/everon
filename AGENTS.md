@@ -481,6 +481,8 @@ The final goal is a codebase containing only the complexity required to implemen
 
 ## App icon source artwork
 
+- The owner selected concept 1 (Awake Sun) on 2026-12-09. `assets/Everon.png` is the canonical raster, extracted from the approved concept board; preserve its exact bytes. `src/Everon.ico` and `assets/Everon.icns` are raster-only platform derivatives. See `assets/README.md`.
+
 - When the project owner provides a new app icon as a PNG and identifies it as the app icon, treat that exact PNG as the canonical source artwork.
 - Keep that source as the original raster PNG. Do not trace, vectorize, redraw, restyle, recreate, or convert it to SVG, vector PDF, Android VectorDrawable, SF Symbol, or any other vector representation unless the project owner explicitly requests it.
 - Do not overwrite, recompress, optimize in place, or otherwise rewrite the canonical PNG. Keep the uploaded source unchanged.

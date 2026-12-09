@@ -24,6 +24,63 @@ public static class EveronResourceProbe {
     [DllImport("kernel32.dll", SetLastError=true)]
     public static extern uint SizeofResource(IntPtr module, IntPtr resource);
     [DllImport("kernel32.dll")] public static extern bool FreeLibrary(IntPtr module);
+    [DllImport("kernel32.dll")] public static extern IntPtr LoadResource(IntPtr module, IntPtr resource);
+    [DllImport("kernel32.dll")] public static extern IntPtr LockResource(IntPtr resource);
+    private static byte[] ReadResource(IntPtr module, int type, int name) {
+        var handle = FindResourceW(module, new IntPtr(name), new IntPtr(type));
+        if (handle == IntPtr.Zero) throw new InvalidOperationException("Missing resource " + type + "/" + name);
+        uint size = SizeofResource(module,handle);
+        if (size == 0 || size > 2000000) throw new InvalidOperationException("Invalid icon resource size");
+        var loaded = LoadResource(module,handle);
+        if (loaded == IntPtr.Zero) throw new InvalidOperationException("LoadResource failed");
+        var ptr = LockResource(loaded);
+        if (ptr == IntPtr.Zero) throw new InvalidOperationException("LockResource failed");
+        var bytes = new byte[(int)size];
+        Marshal.Copy(ptr,bytes,0,bytes.Length);
+        return bytes;
+    }
+    public static int[] VerifyIconGroup(IntPtr module, byte[] ico) {
+        int[] sizes = {16,20,24,32,40,48,64,96,128,256};
+        byte[] group = ReadResource(module,14,101);
+        int count = sizes.Length;
+        if (ico.Length < 6 + 16 * count || group.Length != 6 + 14 * count ||
+            BitConverter.ToUInt16(ico,0) != 0 || BitConverter.ToUInt16(ico,2) != 1 ||
+            BitConverter.ToUInt16(ico,4) != count ||
+            BitConverter.ToUInt16(group,0) != 0 || BitConverter.ToUInt16(group,2) != 1 ||
+            BitConverter.ToUInt16(group,4) != count)
+            throw new InvalidOperationException("Invalid icon group or source directory");
+        var found = new System.Collections.Generic.HashSet<int>();
+        for (int i=0;i<count;i++) {
+            int e=6+16*i, dim=ico[e]==0 ? 256 : ico[e];
+            if (dim != sizes[i] || ico[e+1] != ico[e] || BitConverter.ToUInt16(ico,e+6)!=32)
+                throw new InvalidOperationException("Unexpected source icon frame");
+            int length=BitConverter.ToInt32(ico,e+8), offset=BitConverter.ToInt32(ico,e+12);
+            if (length<40 || offset<6+16*count || offset>ico.Length-length)
+                throw new InvalidOperationException("Invalid source icon frame bounds");
+            if (dim<128 && (BitConverter.ToInt32(ico,offset)!=40 ||
+                BitConverter.ToInt32(ico,offset+4)!=dim || BitConverter.ToInt32(ico,offset+8)!=dim*2 ||
+                BitConverter.ToUInt16(ico,offset+14)!=32))
+                throw new InvalidOperationException("Small icons must use 32-bit DIB resources");
+            int match=-1;
+            for (int j=0;j<count;j++) {
+                int g=6+14*j;
+                if (group[g]==ico[e] && group[g+1]==ico[e+1] &&
+                    BitConverter.ToUInt16(group,g+6)==32 &&
+                    BitConverter.ToInt32(group,g+8)==length) {
+                    if (match!=-1) throw new InvalidOperationException("Duplicate icon frame");
+                    match=g;
+                }
+            }
+            if (match<0) throw new InvalidOperationException("Missing embedded icon frame " + dim);
+            int id=BitConverter.ToUInt16(group,match+12);
+            if (!found.Add(id)) throw new InvalidOperationException("Duplicate icon resource ID");
+            byte[] frame=ReadResource(module,3,id);
+            if (frame.Length!=length) throw new InvalidOperationException("Icon frame length mismatch");
+            for (int j=0;j<length;j++)
+                if (frame[j]!=ico[offset+j]) throw new InvalidOperationException("Embedded icon artwork differs from ICO at " + dim);
+        }
+        return sizes;
+    }
     public static uint Size(IntPtr module, int type, int name) {
         var resource = FindResourceW(module, new IntPtr(name), new IntPtr(type));
         return resource == IntPtr.Zero ? 0 : SizeofResource(module, resource);
@@ -137,9 +194,11 @@ try {
     foreach ($id in 102..105) { $resources["dialog$id"] = [EveronResourceProbe]::Size($module,5,$id) }
     $resources['icon101'] = [EveronResourceProbe]::Size($module,14,101)
     if (0 -in @($resources.Values)) { $failures += "Missing required icon/dialog resource: Everon" }
+    $iconFrames = [EveronResourceProbe]::VerifyIconGroup($module,[IO.File]::ReadAllBytes((Resolve-Path 'src/Everon.ico').Path))
 } finally { [void][EveronResourceProbe]::FreeLibrary($module) }
 $row = [ordered]@{
     resourceSizes = $resources
+    iconFrames = $iconFrames
     bytes = $bytes.Length
     sha256 = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
     machine = ('0x{0:X4}' -f $machine)

@@ -386,7 +386,11 @@ pub fn main() u8 {
     app.instance = GetModuleHandleW(null);
     if (InitCommonControlsEx(&.{})==0) return 1;
     app.taskbar = RegisterWindowMessageW(w("TaskbarCreated"));
-    const wc: WndClass = .{.proc=proc,.instance=app.instance,.icon=LoadIconW(app.instance,a.resource(101)),.name=class};
+    const app_icon = LoadIconW(app.instance,a.resource(101)) orelse {
+        app.warn(.ErrorTrayIcon);
+        return 1;
+    };
+    const wc: WndClass = .{.proc=proc,.instance=app.instance,.icon=app_icon,.name=class};
     if (RegisterClassW(&wc)==0) return 1;
     app.hwnd = CreateWindowExW(0,class,w("Everon"),0xcf0000,0,0,0,0,null,null,app.instance,null);
     if (app.hwnd == null) return 1;
