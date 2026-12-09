@@ -1,0 +1,685 @@
+#import "AppDelegate.h"
+
+#import "HotkeyManager.h"
+#import "Localization.h"
+#import "PowerManager.h"
+#import "RuntimePolicy.h"
+#import <IOKit/ps/IOPowerSources.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
+
+#import <Carbon/Carbon.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <ServiceManagement/ServiceManagement.h>
+#import <UserNotifications/UserNotifications.h>
+
+#include <math.h>
+
+static NSString *const EveronWebsiteURL = @"https://stanleyll0yd.github.io/apps/everon/";
+static NSString *const EveronPrivacyURL = @"https://stanleyll0yd.github.io/apps/everon/privacy/";
+
+@interface AppDelegate ()
+@property(nonatomic, strong) NSStatusItem *statusItem;
+@property(nonatomic, strong) NSMenuItem *statusMenuItem;
+@property(nonatomic, strong) PowerManager *powerManager;
+@property(nonatomic, strong) HotkeyManager *hotkeyManager;
+@property(nonatomic, strong) NSTimer *tickTimer;
+@property(nonatomic, strong) NSTimer *keyPressTimer;
+@property(nonatomic, strong) NSDate *timerEnd;
+@property(nonatomic) BOOL enabled;
+@property(nonatomic) BOOL paused;
+@property(nonatomic) BOOL sleeping;
+@property(nonatomic) BOOL powerFailed;
+@property(nonatomic) BOOL dialogOpen;
+@property(nonatomic) NSTimeInterval durationDeadline;
+@property(nonatomic) CFRunLoopSourceRef powerSource;
+@property(nonatomic, strong) NSImage *activeImage;
+@property(nonatomic, strong) NSImage *inactiveImage;
+- (void)powerChanged:(NSNotification *)notification;
+@end
+
+static void PowerSourceChanged(void *context) {
+    [(__bridge AppDelegate *)context powerChanged:nil];
+}
+
+@implementation AppDelegate
+
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    (void)notification;
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{
+        @"Enabled": @NO,
+        @"KeepDisplayAwake": @NO,
+        @"NotifyOnToggle": @NO,
+        @"KeyPress": @0,
+        @"KeyPressInterval": @60,
+        @"LaunchAtLogin": @NO,
+        @"Language": @"system",
+        @"HotkeyPreset": @0,
+        @"TimerMode": @0,
+        @"TimerDuration": @60,
+        @"TimerHour": @0,
+        @"TimerMinute": @0,
+        @"RespectBatterySaver": @NO,
+        @"AllowDisplayOnBattery": @YES
+    }];
+
+    self.powerManager = [PowerManager new];
+    self.hotkeyManager = [HotkeyManager new];
+    __weak AppDelegate *weakSelf = self;
+    self.hotkeyManager.handler = ^{
+        [weakSelf toggleEnabled:nil];
+    };
+
+    self.statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+    self.enabled = [NSUserDefaults.standardUserDefaults boolForKey:@"Enabled"];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id savedEnd = [defaults objectForKey:@"TimerEnd"];
+    NSInteger mode = [defaults integerForKey:@"TimerMode"];
+    NSInteger minutes = [defaults integerForKey:@"TimerDuration"];
+    NSInteger hour = [defaults integerForKey:@"TimerHour"], minute = [defaults integerForKey:@"TimerMinute"];
+    if (mode < 0 || mode > 2 || minutes < 5 || minutes > 1440 || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+        self.enabled = NO;
+        [defaults setInteger:0 forKey:@"TimerMode"];
+        [defaults setInteger:60 forKey:@"TimerDuration"];
+        [defaults setInteger:0 forKey:@"TimerHour"];
+        [defaults setInteger:0 forKey:@"TimerMinute"];
+        mode = 0;
+    }
+    NSInteger key = [defaults integerForKey:@"KeyPress"];
+    if (key < 0 || key > 3) [defaults setInteger:0 forKey:@"KeyPress"];
+    NSInteger period = [defaults integerForKey:@"KeyPressInterval"];
+    if (period < 1 || period > 86400) [defaults setInteger:60 forKey:@"KeyPressInterval"];
+    self.timerEnd = self.enabled && mode != EveronIndefinite && [savedEnd isKindOfClass:NSDate.class] ? savedEnd : nil;
+    if (self.enabled && mode != EveronIndefinite) {
+        NSTimeInterval remaining = [self.timerEnd timeIntervalSinceNow];
+        if (!self.timerEnd || remaining <= 0 || !isfinite(remaining) || remaining > 48 * 3600.0 ||
+            (mode == EveronDuration && remaining > minutes * 60.0 + 1)) {
+            self.enabled = NO;
+            self.timerEnd = nil;
+        } else if (mode == EveronDuration) {
+            self.durationDeadline = EveronContinuousNow() + remaining;
+        }
+    }
+    [self persistState];
+    NSString *activePath = [NSBundle.mainBundle pathForResource:@"Everon-menu" ofType:@"png"];
+    NSString *inactivePath = [NSBundle.mainBundle pathForResource:@"Everon-menu-off" ofType:@"png"];
+    self.activeImage = activePath ? [[NSImage alloc] initWithContentsOfFile:activePath] : nil;
+    self.inactiveImage = inactivePath ? [[NSImage alloc] initWithContentsOfFile:inactivePath] : nil;
+    if (!self.activeImage || !self.inactiveImage) {
+        [NSApp terminate:nil];
+        return;
+    }
+    for (NSImage *image in @[self.activeImage, self.inactiveImage]) {
+        image.size = NSMakeSize(18,18);
+        image.template = NO;
+    }
+
+    if (![self.hotkeyManager registerPreset:[NSUserDefaults.standardUserDefaults integerForKey:@"HotkeyPreset"]]) {
+        [NSUserDefaults.standardUserDefaults setInteger:0 forKey:@"HotkeyPreset"];
+    }
+
+    NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
+    [workspace addObserver:self selector:@selector(willSleep:) name:NSWorkspaceWillSleepNotification object:nil];
+    [workspace addObserver:self selector:@selector(didWake:) name:NSWorkspaceDidWakeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(powerChanged:) name:NSProcessInfoPowerStateDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(clockChanged:) name:NSSystemClockDidChangeNotification object:nil];
+    self.powerSource = IOPSNotificationCreateRunLoopSource(PowerSourceChanged, (__bridge void *)self);
+    if (self.powerSource) CFRunLoopAddSource(CFRunLoopGetMain(), self.powerSource, kCFRunLoopCommonModes);
+    [self refreshRuntime];
+}
+
+- (void)applicationWillTerminate:(NSNotification *)notification {
+    (void)notification;
+    [self.tickTimer invalidate];
+    [self.keyPressTimer invalidate];
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
+    if (self.powerSource) {
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), self.powerSource, kCFRunLoopCommonModes);
+        CFRelease(self.powerSource);
+        self.powerSource = NULL;
+    }
+    [self.powerManager setEnabled:NO keepDisplayAwake:NO error:NULL];
+}
+
+- (void)rebuildMenu {
+    NSMenu *menu = [NSMenu new];
+    self.statusMenuItem = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    self.statusMenuItem.enabled = NO;
+    [menu addItem:self.statusMenuItem];
+    [menu addItem:NSMenuItem.separatorItem];
+
+    NSString *toggleTitle = [Localization string:self.enabled ? @"menu_disable" : @"menu_enable"];
+    NSMenuItem *toggle = [[NSMenuItem alloc] initWithTitle:toggleTitle
+                                                   action:@selector(toggleEnabled:)
+                                            keyEquivalent:@""];
+    toggle.target = self;
+    [menu addItem:toggle];
+
+    NSMenuItem *timerRoot = [[NSMenuItem alloc] initWithTitle:[Localization string:@"menu_timer"]
+                                                       action:nil
+                                                keyEquivalent:@""];
+    NSMenu *timerMenu = [NSMenu new];
+    [self addTimerItem:[Localization string:@"timer_15"] minutes:15 menu:timerMenu];
+    [self addTimerItem:[Localization string:@"timer_30"] minutes:30 menu:timerMenu];
+    [self addTimerItem:[Localization string:@"timer_60"] minutes:60 menu:timerMenu];
+    [self addTimerItem:[Localization string:@"timer_120"] minutes:120 menu:timerMenu];
+    [timerMenu addItem:NSMenuItem.separatorItem];
+
+    NSMenuItem *custom = [[NSMenuItem alloc] initWithTitle:[Localization string:@"timer_custom"]
+                                                    action:@selector(showCustomTimer:)
+                                             keyEquivalent:@""];
+    custom.target = self;
+    [timerMenu addItem:custom];
+    NSMenuItem *until = [[NSMenuItem alloc] initWithTitle:[Localization string:@"timer_until"]
+                                                   action:@selector(showUntilTimer:)
+                                            keyEquivalent:@""];
+    until.target = self;
+    [timerMenu addItem:until];
+    timerRoot.submenu = timerMenu;
+    [menu addItem:timerRoot];
+
+    [menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *settings = [[NSMenuItem alloc] initWithTitle:[Localization string:@"menu_settings"]
+                                                      action:@selector(showSettings:)
+                                               keyEquivalent:@","];
+    settings.target = self;
+    [menu addItem:settings];
+
+    NSMenuItem *about = [[NSMenuItem alloc] initWithTitle:[Localization string:@"menu_about"]
+                                                   action:@selector(showAbout:)
+                                            keyEquivalent:@""];
+    about.target = self;
+    [menu addItem:about];
+    [menu addItem:NSMenuItem.separatorItem];
+
+    NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:[Localization string:@"menu_quit"]
+                                                  action:@selector(terminate:)
+                                           keyEquivalent:@"q"];
+    quit.target = NSApp;
+    [menu addItem:quit];
+
+    self.statusItem.menu = menu;
+    [self updateStatus];
+}
+
+- (void)addTimerItem:(NSString *)title minutes:(NSInteger)minutes menu:(NSMenu *)menu {
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
+                                                 action:@selector(startQuickTimer:)
+                                          keyEquivalent:@""];
+    item.target = self;
+    item.tag = minutes;
+    [menu addItem:item];
+}
+
+- (void)updateStatus {
+    NSString *status = [Localization string:self.enabled ? @"status_enabled" : @"status_disabled"];
+    if (self.paused) status = [status stringByAppendingFormat:@" · %@", [Localization string:@"status_paused"]];
+    if (self.enabled && self.timerEnd) {
+        NSTimeInterval remaining = [self remaining];
+        if (remaining < 0) {
+            remaining = 0;
+        }
+        NSInteger minutes = (NSInteger)ceil(remaining / 60.0);
+        status = [NSString stringWithFormat:[Localization string:@"status_remaining"], status, (long)minutes];
+    }
+    self.statusMenuItem.title = status;
+    self.statusItem.button.toolTip = status;
+
+    NSImage *image = self.enabled && !self.paused && !self.powerFailed ? self.activeImage : self.inactiveImage;
+    if (self.statusItem.button.image != image) self.statusItem.button.image = image;
+    [self.statusItem.button setAccessibilityLabel:status];
+}
+
+- (void)toggleEnabled:(id)sender {
+    (void)sender;
+    [self setEnabled:!self.enabled clearTimer:YES notify:YES];
+}
+
+- (NSTimeInterval)remaining {
+    return EveronRemaining(self.timerEnd, self.durationDeadline, NSDate.date, EveronContinuousNow());
+}
+
+- (void)startConfiguredTimer {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    self.timerEnd = nil;
+    self.durationDeadline = 0;
+    if (!self.enabled) return;
+    NSInteger mode = [defaults integerForKey:@"TimerMode"];
+    if (mode == EveronDuration) {
+        NSTimeInterval seconds = [defaults integerForKey:@"TimerDuration"] * 60.0;
+        self.durationDeadline = EveronContinuousNow() + seconds;
+        self.timerEnd = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    } else if (mode == EveronUntil) {
+        self.timerEnd = EveronNextTime(NSCalendar.currentCalendar, NSDate.date,
+            [defaults integerForKey:@"TimerHour"], [defaults integerForKey:@"TimerMinute"]);
+        if (!self.timerEnd) self.enabled = NO;
+    }
+}
+
+- (void)setEnabled:(BOOL)enabled clearTimer:(BOOL)clearTimer notify:(BOOL)notify {
+    self.enabled = enabled;
+    if (clearTimer) [self startConfiguredTimer];
+    [self persistState];
+    [self refreshRuntime];
+    [self rebuildMenu];
+    if (notify && !self.powerFailed) [self notify:[Localization string:self.enabled ? @"notification_enabled" : @"notification_disabled"]];
+}
+
+- (void)refreshRuntime {
+    if (self.sleeping) return;
+    BOOL expired = self.enabled && self.timerEnd && [self remaining] <= 0;
+    if (expired) {
+        self.enabled = NO;
+        [self startConfiguredTimer];
+        [self persistState];
+    }
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    CFTypeRef info = IOPSCopyPowerSourcesInfo();
+    CFStringRef source = info ? IOPSGetProvidingPowerSourceType(info) : NULL;
+    BOOL battery = source && CFEqual(source, CFSTR(kIOPMBatteryPowerKey));
+    if (info) CFRelease(info);
+    EveronPowerDecision decision = EveronDecidePower(self.enabled, [defaults boolForKey:@"KeepDisplayAwake"],
+        [defaults boolForKey:@"RespectBatterySaver"], [defaults boolForKey:@"AllowDisplayOnBattery"],
+        battery, NSProcessInfo.processInfo.lowPowerModeEnabled);
+    self.paused = decision.paused;
+    BOOL failed = ![self.powerManager setEnabled:decision.active keepDisplayAwake:decision.display error:NULL];
+    BOOL warn = failed && !self.powerFailed;
+    self.powerFailed = failed;
+    if (failed) {
+        self.enabled = NO;
+        self.paused = NO;
+        [self startConfiguredTimer];
+        [self persistState];
+    }
+    [self updateKeyPressTimer];
+    [self.tickTimer invalidate];
+    self.tickTimer = nil;
+    if (self.timerEnd || self.powerFailed || (self.enabled && !self.powerSource)) {
+        NSTimeInterval delay = self.timerEnd ? fmax(0.01, fmin(60.0, [self remaining])) : 30;
+        self.tickTimer = [NSTimer timerWithTimeInterval:delay target:self selector:@selector(tick:) userInfo:nil repeats:NO];
+        [NSRunLoop.mainRunLoop addTimer:self.tickTimer forMode:NSRunLoopCommonModes];
+    }
+    if (!self.statusItem.menu || expired || warn) [self rebuildMenu]; else [self updateStatus];
+    if (expired) [self notify:[Localization string:@"notification_expired"]];
+    if (warn) [self showError:[Localization string:@"power_error"]];
+}
+
+- (void)powerChanged:(NSNotification *)notification {
+    (void)notification;
+    if (!NSThread.isMainThread) {
+        [self performSelectorOnMainThread:@selector(powerChanged:) withObject:nil waitUntilDone:NO];
+        return;
+    }
+    [self refreshRuntime];
+}
+
+- (void)clockChanged:(NSNotification *)notification {
+    (void)notification;
+    if (!NSThread.isMainThread) {
+        [self performSelectorOnMainThread:@selector(clockChanged:) withObject:nil waitUntilDone:NO];
+        return;
+    }
+    if (self.enabled && self.durationDeadline > 0) {
+        self.timerEnd = [NSDate dateWithTimeIntervalSinceNow:[self remaining]];
+        [self persistState];
+    }
+    [self refreshRuntime];
+}
+
+- (void)willSleep:(NSNotification *)notification {
+    (void)notification;
+    self.sleeping = YES;
+    [self.keyPressTimer invalidate];
+    self.keyPressTimer = nil;
+    [self.tickTimer invalidate];
+    self.tickTimer = nil;
+}
+
+- (void)didWake:(NSNotification *)notification {
+    (void)notification;
+    self.sleeping = NO;
+    [self refreshRuntime];
+}
+
+- (void)persistState {
+    [NSUserDefaults.standardUserDefaults setBool:self.enabled forKey:@"Enabled"];
+    if (self.timerEnd) {
+        [NSUserDefaults.standardUserDefaults setObject:self.timerEnd forKey:@"TimerEnd"];
+    } else {
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"TimerEnd"];
+    }
+}
+
+- (void)startQuickTimer:(NSMenuItem *)sender {
+    if (self.dialogOpen) return;
+    [self startTimerForMinutes:sender.tag];
+}
+
+- (void)startTimerForMinutes:(NSInteger)minutes {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setInteger:EveronDuration forKey:@"TimerMode"];
+    [defaults setInteger:minutes forKey:@"TimerDuration"];
+    [self setEnabled:YES clearTimer:YES notify:YES];
+}
+
+- (void)showCustomTimer:(id)sender {
+    (void)sender;
+    if (self.dialogOpen) return;
+    self.dialogOpen = YES;
+    @try {
+    NSAlert *alert = [NSAlert new];
+    alert.icon = NSApp.applicationIconImage;
+    alert.messageText = [Localization string:@"custom_title"];
+    alert.informativeText = [Localization string:@"custom_prompt"];
+    [alert addButtonWithTitle:[Localization string:@"common_ok"]];
+    [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
+
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 160, 24)];
+    field.stringValue = @"60";
+    alert.accessoryView = field;
+    [NSApp activateIgnoringOtherApps:YES];
+
+    if ([alert runModal] != NSAlertFirstButtonReturn) {
+        return;
+    }
+    NSInteger minutes = 0;
+    if (!EveronParseInteger(field.stringValue, 5, 1440, &minutes)) {
+        [self showError:[Localization string:@"invalid_duration"]];
+        return;
+    }
+    [self startTimerForMinutes:minutes];
+    } @finally { self.dialogOpen = NO; }
+}
+
+- (void)showUntilTimer:(id)sender {
+    (void)sender;
+    if (self.dialogOpen) return;
+    self.dialogOpen = YES;
+    @try {
+    NSAlert *alert = [NSAlert new];
+    alert.icon = NSApp.applicationIconImage;
+    alert.messageText = [Localization string:@"until_title"];
+    [alert addButtonWithTitle:[Localization string:@"common_ok"]];
+    [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
+
+    NSDatePicker *picker = [[NSDatePicker alloc] initWithFrame:NSMakeRect(0, 0, 180, 28)];
+    picker.datePickerStyle = NSDatePickerStyleTextFieldAndStepper;
+    picker.datePickerElements = NSHourMinuteDatePickerElementFlag;
+    picker.dateValue = [NSDate dateWithTimeIntervalSinceNow:3600];
+    alert.accessoryView = picker;
+    [NSApp activateIgnoringOtherApps:YES];
+
+    if ([alert runModal] != NSAlertFirstButtonReturn) {
+        return;
+    }
+
+    NSDateComponents *time = [NSCalendar.currentCalendar components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:picker.dateValue];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setInteger:EveronUntil forKey:@"TimerMode"];
+    [defaults setInteger:time.hour forKey:@"TimerHour"];
+    [defaults setInteger:time.minute forKey:@"TimerMinute"];
+    [self setEnabled:YES clearTimer:YES notify:YES];
+    } @finally { self.dialogOpen = NO; }
+}
+
+- (void)tick:(NSTimer *)timer {
+    (void)timer;
+    [self refreshRuntime];
+}
+
+- (void)updateKeyPressTimer {
+    NSInteger key = [NSUserDefaults.standardUserDefaults integerForKey:@"KeyPress"];
+    if (!self.enabled || self.paused || self.sleeping || self.powerFailed || key < 1 || key > 3 || !CGPreflightPostEventAccess()) {
+        [self.keyPressTimer invalidate];
+        self.keyPressTimer = nil;
+        return;
+    }
+    if (self.keyPressTimer) return;
+
+    NSTimeInterval interval = [NSUserDefaults.standardUserDefaults doubleForKey:@"KeyPressInterval"];
+    if (interval < 1) {
+        interval = 1;
+    } else if (interval > 86400) {
+        interval = 86400;
+    }
+    self.keyPressTimer = [NSTimer timerWithTimeInterval:interval target:self selector:@selector(sendSyntheticKey:) userInfo:nil repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:self.keyPressTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)sendSyntheticKey:(NSTimer *)timer {
+    (void)timer;
+    [self refreshRuntime];
+    if (!self.enabled || self.paused || self.sleeping || self.powerFailed || !CGPreflightPostEventAccess()) return;
+    NSInteger setting = [NSUserDefaults.standardUserDefaults integerForKey:@"KeyPress"];
+    CGKeyCode keyCode = 0;
+    if (setting == 1) {
+        keyCode = kVK_F15;
+    } else if (setting == 2) {
+        keyCode = kVK_F16;
+    } else if (setting == 3) {
+        keyCode = kVK_F17;
+    } else {
+        return;
+    }
+
+    CGEventRef down = CGEventCreateKeyboardEvent(NULL, keyCode, true);
+    CGEventRef up = CGEventCreateKeyboardEvent(NULL, keyCode, false);
+    if (down && up) {
+        CGEventPost(kCGHIDEventTap, down);
+        CGEventPost(kCGHIDEventTap, up);
+    }
+    if (down) {
+        CFRelease(down);
+    }
+    if (up) {
+        CFRelease(up);
+    }
+}
+
+- (void)showSettings:(id)sender {
+    (void)sender;
+    if (self.dialogOpen) return;
+    self.dialogOpen = YES;
+    @try {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSAlert *alert = [NSAlert new];
+    alert.icon = NSApp.applicationIconImage;
+    alert.messageText = [Localization string:@"settings_title"];
+    [alert addButtonWithTitle:[Localization string:@"common_ok"]];
+    [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
+
+    NSButton *display = [NSButton checkboxWithTitle:[Localization string:@"settings_keep_display"] target:nil action:nil];
+    display.state = [defaults boolForKey:@"KeepDisplayAwake"] ? NSControlStateValueOn : NSControlStateValueOff;
+    NSButton *notifications = [NSButton checkboxWithTitle:[Localization string:@"settings_notifications"] target:nil action:nil];
+    notifications.state = [defaults boolForKey:@"NotifyOnToggle"] ? NSControlStateValueOn : NSControlStateValueOff;
+    NSButton *login = [NSButton checkboxWithTitle:[Localization string:@"settings_launch_login"] target:nil action:nil];
+    SMAppServiceStatus loginStatus = SMAppService.mainAppService.status;
+    BOOL oldLogin = loginStatus == SMAppServiceStatusEnabled || loginStatus == SMAppServiceStatusRequiresApproval;
+    login.state = oldLogin ? NSControlStateValueOn : NSControlStateValueOff;
+    NSButton *saver = [NSButton checkboxWithTitle:[Localization string:@"settings_respect_saver"] target:nil action:nil];
+    saver.state = [defaults boolForKey:@"RespectBatterySaver"] ? NSControlStateValueOn : NSControlStateValueOff;
+    NSButton *battery = [NSButton checkboxWithTitle:[Localization string:@"settings_display_battery"] target:nil action:nil];
+    battery.state = [defaults boolForKey:@"AllowDisplayOnBattery"] ? NSControlStateValueOn : NSControlStateValueOff;
+    NSPopUpButton *mode = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [mode addItemsWithTitles:@[[Localization string:@"timer_indefinite"], [Localization string:@"custom_title"], [Localization string:@"until_title"]]];
+    [mode selectItemAtIndex:[defaults integerForKey:@"TimerMode"]];
+    NSTextField *duration = [NSTextField textFieldWithString:[NSString stringWithFormat:@"%ld", (long)[defaults integerForKey:@"TimerDuration"]]];
+    NSDatePicker *until = [[NSDatePicker alloc] initWithFrame:NSMakeRect(0,0,180,28)];
+    until.datePickerStyle = NSDatePickerStyleTextFieldAndStepper;
+    until.datePickerElements = NSHourMinuteDatePickerElementFlag;
+    NSDateComponents *selectedTime = [NSDateComponents new];
+    selectedTime.year=2001; selectedTime.month=1; selectedTime.day=15;
+    selectedTime.hour=[defaults integerForKey:@"TimerHour"]; selectedTime.minute=[defaults integerForKey:@"TimerMinute"];
+    NSDate *pickerDate = [NSCalendar.currentCalendar dateFromComponents:selectedTime];
+    until.dateValue = pickerDate ? pickerDate : NSDate.date;
+
+    NSPopUpButton *keyPress = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [keyPress addItemsWithTitles:@[[Localization string:@"common_off"], @"F15", @"F16", @"F17"]];
+    [keyPress selectItemAtIndex:[defaults integerForKey:@"KeyPress"]];
+
+    NSTextField *interval = [NSTextField textFieldWithString:[NSString stringWithFormat:@"%ld", (long)[defaults integerForKey:@"KeyPressInterval"]]];
+
+    NSPopUpButton *language = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    NSArray<NSString *> *languageCodes = @[@"system", @"en", @"ru", @"fr", @"de", @"it", @"es"];
+    [language addItemsWithTitles:@[[Localization string:@"language_system"], @"English", @"Русский", @"Français", @"Deutsch", @"Italiano", @"Español"]];
+    NSInteger languageIndex = [languageCodes indexOfObject:[Localization languageCode]];
+    [language selectItemAtIndex:languageIndex == NSNotFound ? 0 : languageIndex];
+
+    NSPopUpButton *hotkey = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [hotkey addItemsWithTitles:@[[Localization string:@"common_off"], @"⌃⌥E", @"⌃⌥⌘E"]];
+    [hotkey selectItemAtIndex:[defaults integerForKey:@"HotkeyPreset"]];
+
+    NSGridView *grid = [NSGridView gridViewWithViews:@[
+        @[[NSTextField labelWithString:@""], display],
+        @[[NSTextField labelWithString:@""], notifications],
+        @[[NSTextField labelWithString:@""], login],
+        @[[NSTextField labelWithString:@""], saver],
+        @[[NSTextField labelWithString:@""], battery],
+        @[[NSTextField labelWithString:[Localization string:@"menu_timer"]], mode],
+        @[[NSTextField labelWithString:[Localization string:@"custom_prompt"]], duration],
+        @[[NSTextField labelWithString:[Localization string:@"until_title"]], until],
+        @[[NSTextField labelWithString:[Localization string:@"settings_key_press"]], keyPress],
+        @[[NSTextField labelWithString:[Localization string:@"settings_interval"]], interval],
+        @[[NSTextField labelWithString:[Localization string:@"settings_hotkey"]], hotkey],
+        @[[NSTextField labelWithString:[Localization string:@"settings_language"]], language]
+    ]];
+    grid.rowSpacing = 8;
+    grid.columnSpacing = 12;
+    grid.frame = NSMakeRect(0, 0, 440, 350);
+    alert.accessoryView = grid;
+    [NSApp activateIgnoringOtherApps:YES];
+
+    if ([alert runModal] != NSAlertFirstButtonReturn) {
+        return;
+    }
+
+    NSInteger intervalValue = 0;
+    if (!EveronParseInteger(interval.stringValue, 1, 86400, &intervalValue)) {
+        [self showError:[Localization string:@"invalid_interval"]];
+        return;
+    }
+
+    NSInteger durationValue = [defaults integerForKey:@"TimerDuration"];
+    if (mode.indexOfSelectedItem == EveronDuration && !EveronParseInteger(duration.stringValue,5,1440,&durationValue)) {
+        [self showError:[Localization string:@"invalid_duration"]];
+        return;
+    }
+    if (keyPress.indexOfSelectedItem != 0 && !CGPreflightPostEventAccess() && !CGRequestPostEventAccess()) {
+        [self showError:[Localization string:@"input_permission"]];
+        return;
+    }
+    BOOL newLogin = login.state == NSControlStateValueOn;
+    NSInteger oldHotkey = [defaults integerForKey:@"HotkeyPreset"];
+    NSInteger hotkeyPreset = hotkey.indexOfSelectedItem;
+    if (![self.hotkeyManager registerPreset:hotkeyPreset]) {
+        [self showError:[Localization string:@"hotkey_error"]];
+        return;
+    }
+    if (newLogin != oldLogin && ![self setLaunchAtLogin:newLogin]) {
+        if (![self.hotkeyManager registerPreset:oldHotkey]) {
+            [self.hotkeyManager registerPreset:0];
+            [defaults setInteger:0 forKey:@"HotkeyPreset"];
+        }
+        return;
+    }
+    NSDateComponents *time = [NSCalendar.currentCalendar components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:until.dateValue];
+    BOOL timerChanged = mode.indexOfSelectedItem != [defaults integerForKey:@"TimerMode"] ||
+        (mode.indexOfSelectedItem == EveronDuration && durationValue != [defaults integerForKey:@"TimerDuration"]) ||
+        (mode.indexOfSelectedItem == EveronUntil && (time.hour != [defaults integerForKey:@"TimerHour"] || time.minute != [defaults integerForKey:@"TimerMinute"]));
+    [defaults setInteger:mode.indexOfSelectedItem forKey:@"TimerMode"];
+    [defaults setInteger:durationValue forKey:@"TimerDuration"];
+    [defaults setInteger:time.hour forKey:@"TimerHour"];
+    [defaults setInteger:time.minute forKey:@"TimerMinute"];
+    [defaults setBool:saver.state == NSControlStateValueOn forKey:@"RespectBatterySaver"];
+    [defaults setBool:battery.state == NSControlStateValueOn forKey:@"AllowDisplayOnBattery"];
+    if (timerChanged) { [self startConfiguredTimer]; [self persistState]; }
+
+    [defaults setBool:display.state == NSControlStateValueOn forKey:@"KeepDisplayAwake"];
+    [defaults setBool:notifications.state == NSControlStateValueOn forKey:@"NotifyOnToggle"];
+    [defaults setBool:newLogin forKey:@"LaunchAtLogin"];
+    [defaults setInteger:keyPress.indexOfSelectedItem forKey:@"KeyPress"];
+    [defaults setInteger:intervalValue forKey:@"KeyPressInterval"];
+    [defaults setInteger:hotkeyPreset forKey:@"HotkeyPreset"];
+    [Localization setLanguageCode:languageCodes[language.indexOfSelectedItem]];
+
+    if (notifications.state == NSControlStateValueOn) {
+        [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound)
+                                                                           completionHandler:^(BOOL granted, NSError *error) {
+            (void)granted;
+            (void)error;
+        }];
+    }
+
+    [self.keyPressTimer invalidate];
+    self.keyPressTimer = nil;
+    [self refreshRuntime];
+    [self rebuildMenu];
+    } @finally { self.dialogOpen = NO; }
+}
+
+- (BOOL)setLaunchAtLogin:(BOOL)enabled {
+    NSError *error = nil;
+    SMAppService *service = SMAppService.mainAppService;
+    BOOL success = enabled ? [service registerAndReturnError:&error] : [service unregisterAndReturnError:&error];
+    if (!success) {
+        NSString *message = error.localizedDescription;
+        [self showError:message ? message : [Localization string:@"launch_error"]];
+    }
+    return success;
+}
+
+- (void)showAbout:(id)sender {
+    (void)sender;
+    if (self.dialogOpen) return;
+    self.dialogOpen = YES;
+    @try {
+    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    if (!version) {
+        version = @"";
+    }
+    NSAlert *alert = [NSAlert new];
+    alert.icon = NSApp.applicationIconImage;
+    alert.messageText = [NSString stringWithFormat:@"Everon %@", version];
+    alert.informativeText = [NSString stringWithFormat:@"%@\n\nStanley Lloyd\nPolyForm Noncommercial 1.0.0",
+                             [Localization string:@"about_tagline"]];
+    [alert addButtonWithTitle:[Localization string:@"common_ok"]];
+    [alert addButtonWithTitle:[Localization string:@"about_website"]];
+    [alert addButtonWithTitle:[Localization string:@"about_privacy"]];
+    [NSApp activateIgnoringOtherApps:YES];
+
+    NSModalResponse response = [alert runModal];
+    if (response == NSAlertSecondButtonReturn) {
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:EveronWebsiteURL]];
+    } else if (response == NSAlertThirdButtonReturn) {
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:EveronPrivacyURL]];
+    }
+    } @finally { self.dialogOpen = NO; }
+}
+
+- (void)notify:(NSString *)message {
+    if (![NSUserDefaults.standardUserDefaults boolForKey:@"NotifyOnToggle"]) {
+        return;
+    }
+    UNMutableNotificationContent *content = [UNMutableNotificationContent new];
+    content.title = @"Everon";
+    content.body = message;
+    UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString
+                                                                          content:content
+                                                                          trigger:nil];
+    [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:request withCompletionHandler:nil];
+}
+
+- (void)showError:(NSString *)message {
+    NSAlert *alert = [NSAlert new];
+    alert.icon = NSApp.applicationIconImage;
+    alert.alertStyle = NSAlertStyleWarning;
+    alert.messageText = @"Everon";
+    alert.informativeText = message;
+    [alert addButtonWithTitle:[Localization string:@"common_ok"]];
+    [NSApp activateIgnoringOtherApps:YES];
+    [alert runModal];
+}
+
+@end

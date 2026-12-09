@@ -76,9 +76,15 @@ jobs:
           path: build/evidence/
           if-no-files-found: warn
 
+  macos:
+    name: macOS
+    uses: ./.github/workflows/macos.yml
+    permissions:
+      contents: read
+
   dispatch-requested-release:
     name: Dispatch requested release
-    needs: build
+    needs: [build, macos]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: 5
