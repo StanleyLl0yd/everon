@@ -48,6 +48,9 @@ extern "kernel32" fn ReadFile(H,[*]u8,u32,*u32,?*anyopaque) callconv(.c) i32;
 extern "kernel32" fn FlushFileBuffers(H) callconv(.c) i32;
 extern "kernel32" fn SetFilePointerEx(H,i64,?*i64,u32) callconv(.c) i32;
 extern "kernel32" fn GetFileSizeEx(H,*i64) callconv(.c) i32;
+extern "kernel32" fn GetFileAttributesW(a.Wide) callconv(.c) u32;
+extern "kernel32" fn GetLastError() callconv(.c) u32;
+extern "kernel32" fn ReplaceFileW(a.Wide,a.Wide,a.Wide,u32,?*anyopaque,?*anyopaque) callconv(.c) i32;
 extern "bcrypt" fn BCryptGenRandom(H,[*]u8,u32,u32) callconv(.c) i32;
 
 pub const Path = struct {
@@ -217,12 +220,99 @@ fn writeExclusive(path: *const Path,data: []const u8,expected: [32]u8) !void {
     success = true;
 }
 
+fn sameFile(left: FileInfo,right: FileInfo) bool {
+    return left.volume==right.volume and left.index_high==right.index_high and left.index_low==right.index_low;
+}
+const BoundBytes = struct {
+    bytes: []u8,
+    info: FileInfo,
+    fn deinit(self: BoundBytes) void { std.heap.page_allocator.free(self.bytes); }
+};
+fn readBound(path: *const Path,volume: u32,limit: usize) !BoundBytes {
+    const file = CreateFileW(path.slice().ptr,0x80000000,1,null,3,0x00200000,null);
+    if (file==invalid_handle or file==null) return error.ReadStage;
+    defer _ = CloseHandle(file);
+    const info = try information(file);
+    if (info.attributes & 0x10 != 0 or info.links!=1 or info.volume!=volume) return error.FileIdentity;
+    const final = try canonicalHandlePath(file);
+    if (!equalPath(path.slice(),final.slice())) return error.FileIdentity;
+    var size: i64 = 0;
+    if (GetFileSizeEx(file,&size)==0 or size<=0 or @as(u64,@intCast(size))>limit) return error.InvalidPayload;
+    const bytes = try std.heap.page_allocator.alloc(u8,@intCast(size));
+    errdefer std.heap.page_allocator.free(bytes);
+    var offset: usize = 0;
+    while (offset<bytes.len) {
+        const requested: u32 = @intCast(@min(bytes.len-offset,65536));
+        var n: u32 = 0;
+        if (ReadFile(file,bytes[offset..].ptr,requested,&n,null)==0 or n==0 or n>requested) return error.ReadStage;
+        offset+=n;
+    }
+    var extra: [1]u8 = undefined;
+    var count: u32 = 0;
+    if (ReadFile(file,&extra,1,&count,null)==0 or count!=0) return error.InvalidPayload;
+    return .{.bytes=bytes,.info=info};
+}
+const FileSnapshot = struct {
+    info: FileInfo,
+    size: usize,
+    sha256: [32]u8,
+};
+fn snapshot(path: *const Path,volume: u32) !FileSnapshot {
+    const stored = try readBound(path,volume,protocol.max_asset_bytes);
+    defer stored.deinit();
+    return .{.info=stored.info,.size=stored.bytes.len,.sha256=digest(stored.bytes)};
+}
+fn matchesSnapshot(actual: FileSnapshot,expected: FileSnapshot) bool {
+    return actual.size==expected.size and std.mem.eql(u8,&actual.sha256,&expected.sha256);
+}
+fn unchangedFile(path: *const Path,expected: FileSnapshot) !void {
+    const actual = try snapshot(path,expected.info.volume);
+    if (!sameFile(actual.info,expected.info) or !matchesSnapshot(actual,expected)) return error.FileIdentity;
+}
+// Called only within an owned transaction. No recovery files are removed on
+// failure: ReplaceFileW may leave a partially changed namespace.
+fn replaceWithBackup(original: *const Path,candidate: *const Path,backup: *const Path,old: FileSnapshot,next: FileSnapshot) !void {
+    if (old.info.volume!=next.info.volume or sameFile(old.info,next.info)) return error.FileIdentity;
+    try unchangedFile(original,old);
+    try unchangedFile(candidate,next);
+    if (GetFileAttributesW(backup.slice().ptr)!=0xffffffff or GetLastError()!=2) return error.BackupExists;
+    if (ReplaceFileW(original.slice().ptr,candidate.slice().ptr,backup.slice().ptr,0,null,null)==0) return error.ReplaceFailed;
+    const installed = try snapshot(original,old.info.volume);
+    const retained = try snapshot(backup,old.info.volume);
+    if (!matchesSnapshot(installed,next) or !matchesSnapshot(retained,old)) return error.RecoveryRequired;
+}
 pub const Stage = struct {
     original: Path,
     original_handle: H,
     original_info: FileInfo,
     root: Path,
     root_handle: H,
+    // Reopen the exact signed envelope from the protected stage. No caller
+    // supplied key or target path may authorize the candidate.
+    pub fn reauthenticate(self: *const Stage,current: protocol.Version) !protocol.Manifest {
+        const root = try information(self.root_handle);
+        const root_path = try canonicalHandlePath(self.root_handle);
+        if (root.attributes & 0x10==0 or root.volume!=self.original_info.volume or
+            !equalPath(root_path.slice(),self.root.slice())) return error.FileIdentity;
+        const original = try information(self.original_handle);
+        const original_path = try canonicalHandlePath(self.original_handle);
+        if (!sameFile(original,self.original_info) or original.links!=1 or
+            !equalPath(original_path.slice(),self.original.slice())) return error.FileIdentity;
+        const metadata_path = try self.root.child(w("manifest.txt"));
+        const signature_path = try self.root.child(w("manifest.sig"));
+        const candidate_path = try self.root.child(w("candidate.exe"));
+        const metadata = try readBound(&metadata_path,root.volume,1024);
+        defer metadata.deinit();
+        const signature = try readBound(&signature_path,root.volume,384);
+        defer signature.deinit();
+        const verified = try protocol.authenticatePinned(metadata.bytes,signature.bytes,current);
+        const platform: protocol.Platform = switch (builtin.cpu.arch) { .x86_64=>.windows_x64,.aarch64=>.windows_arm64,else=>return error.UnsupportedArchitecture };
+        const asset = verified.assets[@intFromEnum(platform)];
+        const candidate = try readBound(&candidate_path,root.volume,asset.size);
+        defer candidate.deinit();
+        if (!protocol.matchesAsset(candidate.bytes,asset) or !protocol.validWindowsPayload(candidate.bytes,platform)) return error.InvalidPayload;
+        return verified;
+    }
     pub fn discard(self: *Stage) void {
         // Only these known created names, never recursive arbitrary deletion.
         for ([_][:0]const u16{w("candidate.exe"),w("manifest.txt"),w("manifest.sig")}) |name| {
@@ -254,7 +344,14 @@ pub fn prepare(offer: *const update.Offer,current: protocol.Version,payload: []c
     var stage: Stage = .{.original=original.path,.original_handle=original.handle,.original_info=original.info,.root=root.path,.root_handle=root.handle};
     // Stage owns the handles from here. Avoid closing the original twice.
     const result = prepareFiles(&stage,offer,payload,asset,root.info.volume);
-    if (result) |_| return stage else |err| {
+    if (result) |_| {
+        _ = stage.reauthenticate(current) catch |err| {
+            stage.original_handle = null;
+            stage.discard();
+            return err;
+        };
+        return stage;
+    } else |err| {
         stage.original_handle = null;
         stage.discard();
         return err;
@@ -293,8 +390,66 @@ test "private stage exclusive files verify readback and reject overwrite" {
     const metadata = try stage.root.child(w("manifest.txt"));
     try std.testing.expectError(error.InvalidPayload,writeExclusive(&metadata,"abc",digest("abd")));
     try writeExclusive(&metadata,"abc",digest("abc"));
+    const stored = try readBound(&metadata,root.info.volume,3);
+    defer stored.deinit();
+    try std.testing.expectEqualStrings("abc",stored.bytes);
+    try std.testing.expectError(error.InvalidPayload,readBound(&metadata,root.info.volume,2));
+    try std.testing.expectError(error.FileIdentity,readBound(&metadata,root.info.volume^1,3));
     try std.testing.expectError(error.InvalidPath,extendedLocalPath(w("C:\\folder\\..\\Everon.exe")));
     try std.testing.expectError(error.InvalidPath,extendedLocalPath(w("\\\\server\\share\\Everon.exe")));
     const production = &prepare;
     std.mem.doNotOptimizeAway(production);
+}
+
+test "native replacement keeps backup and rollback restores exact original bytes" {
+    const token = try currentToken();
+    defer _ = CloseHandle(token);
+    var temp: Path = .{};
+    const n = GetTempPathW(temp.data.len,&temp.data);
+    if (n==0 or n>=temp.data.len) return error.InvalidPath;
+    temp.len = n;
+    if (temp.data[temp.len-1]=='\\') { temp.len-=1; temp.data[temp.len]=0; }
+    const handle = CreateFileW(temp.slice().ptr,0x80,7,null,3,0x02000000,null);
+    if (handle==invalid_handle or handle==null) return error.InvalidPath;
+    defer _ = CloseHandle(handle);
+    const parent = try canonicalHandlePath(handle);
+    const root = try createPrivateRoot(&parent,token);
+    const original = try root.path.child(w("original file.exe"));
+    const candidate = try root.path.child(w("candidate.exe"));
+    const backup = try root.path.child(w("backup.exe"));
+    const rejected = try root.path.child(w("rejected.exe"));
+    defer {
+        for ([_]*const Path{&original,&candidate,&backup,&rejected}) |path| _ = DeleteFileW(path.slice().ptr);
+        _ = CloseHandle(root.handle);
+        _ = RemoveDirectoryW(root.path.slice().ptr);
+    }
+    try writeExclusive(&original,"old binary",digest("old binary"));
+    try writeExclusive(&candidate,"new binary",digest("new binary"));
+    const old = try snapshot(&original,root.info.volume);
+    const next = try snapshot(&candidate,root.info.volume);
+    // A changed identity/digest or pre-existing backup must never be replaced.
+    var wrong = next;
+    wrong.sha256[0]^=1;
+    try std.testing.expectError(error.FileIdentity,replaceWithBackup(&original,&candidate,&backup,old,wrong));
+    try writeExclusive(&backup,"retain",digest("retain"));
+    try std.testing.expectError(error.BackupExists,replaceWithBackup(&original,&candidate,&backup,old,next));
+    try std.testing.expect(DeleteFileW(backup.slice().ptr)!=0);
+    {
+        const locked = CreateFileW(original.slice().ptr,0x80000000,1,null,3,0x00200000,null);
+        if (locked==invalid_handle or locked==null) return error.InvalidPath;
+        defer _ = CloseHandle(locked);
+        try std.testing.expectError(error.ReplaceFailed,replaceWithBackup(&original,&candidate,&backup,old,next));
+    }
+    try unchangedFile(&original,old);
+    try unchangedFile(&candidate,next);
+    try replaceWithBackup(&original,&candidate,&backup,old,next);
+    const installed = try snapshot(&original,root.info.volume);
+    const retained = try snapshot(&backup,root.info.volume);
+    try std.testing.expect(matchesSnapshot(installed,next));
+    try std.testing.expect(matchesSnapshot(retained,old));
+    // The same native operation restores the old bytes while retaining the
+    // rejected candidate for diagnosis; never delete the only known backup.
+    try replaceWithBackup(&original,&backup,&rejected,installed,retained);
+    try std.testing.expect(matchesSnapshot(try snapshot(&original,root.info.volume),old));
+    try std.testing.expect(matchesSnapshot(try snapshot(&rejected,root.info.volume),next));
 }
