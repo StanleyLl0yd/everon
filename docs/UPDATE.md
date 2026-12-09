@@ -46,3 +46,5 @@ Windows staging now derives the original EXE path only from GetModuleFileNameW, 
 ## Installation UI
 
 Manual checks offer download, release page or cancel. Download and staging occur off the UI thread, with native progress and cancellation before install authorization. A separate confirmation authorizes installation/restart only after verification. Both platforms persist live settings before handoff; automatic checks do not download or install. Failed staging or helper preflight offers manual download from the fixed official release page. All six locales are supported. The production pin must still be provisioned; real signed installation acceptance is pending.
+
+The Windows TaskDialogIndirect structures use the SDK's one-byte packing, covered by native ABI assertions. Cancellation remains active until the download/staging worker has exited on both platforms; installation authorization is a separate, non-cancellable handoff.

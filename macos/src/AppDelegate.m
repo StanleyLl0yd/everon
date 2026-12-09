@@ -114,7 +114,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     });
 }
 - (void)flushPendingUpdate {
-    if (self.dialogOpen || self.sleeping || !self.pendingUpdateMessage) return;
+    if (self.dialogOpen || self.sleeping || self.installingUpdate || !self.pendingUpdateMessage) return;
     NSDictionary *offer = self.pendingUpdateOffer;
     NSString *version = offer[@"version"];
     NSString *message = self.pendingUpdateMessage;
@@ -179,13 +179,17 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
         __block BOOL done = NO, cancelled = NO;
         __block NSURL *stage = nil;
         NSURLSessionDataTask *task = EveronDownloadVerifiedUpdate(offer, current, ^(NSData * _Nullable data) {
-            if (cancelled) return;
-            if (!data) { done = YES; [NSApp stopModalWithCode:NSModalResponseOK]; return; }
+            if (cancelled || !data) {
+                done = YES;
+                if (!cancelled) [NSApp stopModalWithCode:NSModalResponseOK];
+                return;
+            }
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                 NSURL *prepared = EveronStageUpdate(offer, data, current);
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (cancelled) {
                         if (prepared) [NSFileManager.defaultManager removeItemAtURL:prepared error:NULL];
+                        done = YES;
                         return;
                     }
                     stage = prepared;
@@ -195,7 +199,14 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
             });
         });
         (void)[progress runModal];
-        if (!done) { cancelled = YES; [task cancel]; return; }
+        if (!done) {
+            cancelled = YES;
+            [task cancel];
+            // Keep the transaction busy until the cancelled task or staging
+            // worker finishes. It cannot stop a later, unrelated modal dialog.
+            while (!done) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+            return;
+        }
         if (!stage) { [self updateFallback:version]; return; }
         NSAlert *confirm = [NSAlert new];
         confirm.messageText = [Localization string:@"update_install_confirm"];

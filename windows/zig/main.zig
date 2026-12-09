@@ -116,17 +116,18 @@ fn appendVersion(text: *a.Text, version: manifest.Version) void {
         text.number(part,1);
     }
 }
-const TaskDialogButton = extern struct { id: i32, text: a.Wide };
+// commctrl.h declares these two structures with one-byte packing.
+const TaskDialogButton = extern struct { id: i32 align(1), text: a.Wide align(1) };
 const TaskDialog = extern struct {
-    size: u32 = @sizeOf(TaskDialog), parent: H, instance: H = null,
-    flags: u32 = 0, common: u32 = 0,
-    title: ?a.Wide = null, icon: H = null, instruction: ?a.Wide = null, content: ?a.Wide = null,
-    button_count: u32 = 0, buttons: ?[*]const TaskDialogButton = null, default_button: i32 = 0,
-    radio_count: u32 = 0, radios: ?[*]const TaskDialogButton = null, default_radio: i32 = 0,
-    verification: ?a.Wide = null, expanded: ?a.Wide = null, expanded_control: ?a.Wide = null, collapsed_control: ?a.Wide = null,
-    footer_icon: H = null, footer: ?a.Wide = null,
-    callback: ?*const fn(H,u32,usize,isize,isize) callconv(.c) i32 = null,
-    data: isize = 0, width: u32 = 0,
+    size: u32 align(1) = @sizeOf(TaskDialog), parent: H align(1), instance: H align(1) = null,
+    flags: u32 align(1) = 0, common: u32 align(1) = 0,
+    title: ?a.Wide align(1) = null, icon: H align(1) = null, instruction: ?a.Wide align(1) = null, content: ?a.Wide align(1) = null,
+    button_count: u32 align(1) = 0, buttons: ?[*]const TaskDialogButton align(1) = null, default_button: i32 align(1) = 0,
+    radio_count: u32 align(1) = 0, radios: ?[*]const TaskDialogButton align(1) = null, default_radio: i32 align(1) = 0,
+    verification: ?a.Wide align(1) = null, expanded: ?a.Wide align(1) = null, expanded_control: ?a.Wide align(1) = null, collapsed_control: ?a.Wide align(1) = null,
+    footer_icon: H align(1) = null, footer: ?a.Wide align(1) = null,
+    callback: ?*const fn(H,u32,usize,isize,isize) callconv(.c) i32 align(1) = null,
+    data: isize align(1) = 0, width: u32 align(1) = 0,
 };
 extern "comctl32" fn TaskDialogIndirect(*const TaskDialog,?*i32,?*i32,?*i32) callconv(.c) i32;
 const Work = struct {
@@ -136,6 +137,7 @@ const Work = struct {
     phase: enum { download, authorize } = .download,
     thread: H = null,
     authorized: bool = false,
+    completed_click: bool = false,
     fn run(raw: ?*anyopaque) callconv(.c) u32 {
         const self: *Work = @ptrCast(@alignCast(raw orelse return 1));
         const current = manifest.parseVersion(l.version) catch unreachable;
@@ -159,19 +161,25 @@ const Work = struct {
         switch (notice) {
             0 => { _ = a.SendMessageW(hwnd,0x0400+107,1,50); },
             2 => {
-                if (WaitForSingleObject(self.thread,0)==0) return 0;
-                if (self.phase==.download and wp==2) {
+                if (!self.completed_click and self.phase==.download and wp==2)
                     self.cancelled.store(true,.release);
+                if (WaitForSingleObject(self.thread,0)==0) return 0;
+                if (self.phase==.download and wp==2)
                     _ = a.SendMessageW(hwnd,0x0400+111,2,0);
-                }
                 return 1;
             },
-            4 => if (WaitForSingleObject(self.thread,0)==0) { _ = a.SendMessageW(hwnd,0x0400+102,if (self.phase==.download) 2 else 1,0); },
+            4 => if (WaitForSingleObject(self.thread,0)==0) {
+                self.completed_click=true;
+                const button: usize=if (self.phase==.download) 2 else 1;
+                _ = a.SendMessageW(hwnd,0x0400+111,button,1);
+                _ = a.SendMessageW(hwnd,0x0400+102,button,0);
+            },
             else => {},
         }
         return 0;
     }
     fn execute(self: *Work,hwnd: H,lang: l.Language) bool {
+        self.completed_click=false;
         self.thread = CreateThread(null,0,run,self,0,null) orelse return false;
         defer { _ = CloseHandle(self.thread); self.thread=null; }
         // Native modal progress keeps the app's message pump alive. Cancellation
@@ -313,6 +321,9 @@ const App = struct {
         const current=manifest.parseVersion(l.version) catch unreachable;
         const verified=offer.authenticate(current) catch return;
         const lang=self.settings.language;
+        self.installing=true;
+        self.cancel(update_timer);
+        defer { self.installing=false; if (!self.closing) self.armUpdateCheck(); }
         const buttons=[_]TaskDialogButton{
             .{.id=100,.text=l.get(lang,.UpdateDownload).ptr},
             .{.id=101,.text=l.get(lang,.UpdateReleasePage).ptr},
@@ -323,9 +334,6 @@ const App = struct {
         if (TaskDialogIndirect(&config,&selected,null,null)<0 or self.closing) return;
         if (selected==101) { self.openRelease(verified.version); return; }
         if (selected!=100) return;
-        self.installing=true;
-        self.cancel(update_timer);
-        defer { self.installing=false; if (!self.closing) self.armUpdateCheck(); }
         var work: Work=.{.offer=offer};
         defer work.dispose();
         if (!work.execute(self.hwnd,lang) or work.stage==null or work.cancelled.load(.acquire)) {
@@ -698,4 +706,11 @@ test "power status notifications preserve key cadence unless resuming" {
     try std.testing.expectEqual(@as(?bool, true), powerEventResetsKey(pbt_apmresume_suspend));
     try std.testing.expectEqual(@as(?bool, true), powerEventResetsKey(pbt_apmresume_automatic));
     try std.testing.expectEqual(@as(?bool, null), powerEventResetsKey(0));
+}
+
+test "native task dialog ABI is packed exactly as Windows SDK" {
+    try std.testing.expectEqual(@as(usize,12),@sizeOf(TaskDialogButton));
+    try std.testing.expectEqual(@as(usize,160),@sizeOf(TaskDialog));
+    try std.testing.expectEqual(@as(usize,4),@offsetOf(TaskDialog,"parent"));
+    try std.testing.expectEqual(@as(usize,140),@offsetOf(TaskDialog,"callback"));
 }
