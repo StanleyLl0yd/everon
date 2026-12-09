@@ -1,0 +1,30 @@
+# Everon Update v1
+
+Target: next product release 3.3.0, Windows x64/ARM64 and macOS Universal 2. Not a released feature. Same user-visible flow on all platforms: check, review stable release, download, verify, explicit install/restart, recover on failure. Manual check by default; optional at-most-daily check, no resident service, no elevation or paid dependency.
+
+## Signed metadata
+
+Fixed public GitHub repository StanleyLl0yd/everon. Each eligible stable release has exactly three expected platform assets and two additional assets: `everon-update-v1.txt` and `everon-update-v1.sig`. The latter contains exactly 384 raw signature bytes (not text). Manifest is ASCII, LF only, final LF required, exact ordered six lines:
+
+```text
+everon-update-v1
+version=3.3.1
+commit=0123456789abcdef0123456789abcdef01234567
+windows-x64=967168:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+windows-arm64=851456:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+macos-universal=1170588:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+```
+
+Fields are canonical decimal version components 0–65535 (three components, no leading zeroes), exact 40-character lowercase commit SHA, decimal positive byte count up to 32 MiB, colon, 64 lowercase SHA-256 hex characters. No alternate keys, optional fields, duplicate lines, URL fields, whitespace, CR, extra lines or algorithm negotiation. Maximum manifest 1024 bytes. Asset filenames are fixed by platform: Everon.exe, Everon-arm64.exe, Everon-macOS-universal.zip. Stable tag must equal v<version>; reject same version and downgrade. Authenticate exact manifest bytes before trusting content. Verify expected asset size/hash before execution and again at the install boundary.
+
+Use RSA-3072, exponent 65537, PKCS#1 v1.5/SHA-256 (native Windows CNG and macOS Security.framework). This deliberately supersedes the earlier Ed25519 preference: both platforms have documented native APIs for this format, no additional library or Swift bridge. The one public modulus can be represented as 384 bytes; test fixtures use a throwaway key whose private key is not retained. The test key MUST NOT be a production trust anchor. Production key must be separately provisioned; no fallback to test key, arbitrary public keys, unsigned metadata or hashes alone. Private key never committed or printed. Release publication must sign the exact verified payload and verify signatures against the embedded production key before publishing. Initial updater release is manually acquired; plan a separately reviewed key rotation mechanism before rotating. Without production signing key, installation remains disabled.
+
+## Native replacement
+
+Windows: bounded WinHTTP, fixed HTTPS endpoints/allowed asset redirects; stage on the original EXE volume, validate PE target and installation identity, trusted short-lived helper from current executable, wait for graceful exit, ReplaceFileW with backup, restart at original path and validate readiness, recover old EXE on failure. Preserve registry settings, original filename, autostart and timer deadline.
+
+macOS: bounded URLSession with redirect validation, stage in same-volume item replacement location, verify archive bytes before extraction, reject path traversal, symlinks/special files and unexpected bundle contents; validate bundle ID, version, both Mach-O slices and strict ad-hoc code-signing integrity (not independent publisher trust), use trusted short-lived helper and documented same-volume replacement retaining backup. Wait for old app exit, replace the whole .app bundle at its actual writable path, launch and validate readiness, roll back on failure. Preserve defaults, login item identity and timer state. Do not remove quarantine, bypass Gatekeeper, request admin privileges, or overwrite arbitrary paths. If translocated/read-only/managed, offer manual installation.
+
+## Acceptance
+
+Real successful replacement/restart and failure recovery on each platform (including ARM64 within existing scoped Shell test limitations); negative signatures, hashes, sizes, versions, architecture, extraction paths and redirects; interrupted/locked/read-only installs; settings/timer/login preservation; six locales. Existing security and release gates unchanged. Production updater is not enabled until trusted release signing and real replacement tests pass.

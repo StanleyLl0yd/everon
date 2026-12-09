@@ -7,4 +7,5 @@ test {
     _ = @import("win32.zig");
     _ = @import("tray.zig");
     _ = @import("main.zig");
+    _ = @import("update_manifest.zig");
 }

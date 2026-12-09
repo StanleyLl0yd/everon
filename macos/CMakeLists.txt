@@ -62,3 +62,9 @@ target_compile_options(EveronStateTests PRIVATE -Wall -Wextra -Wpedantic -Werror
 target_link_libraries(EveronStateTests PRIVATE "-framework Foundation" "-framework IOKit")
 add_test(NAME NativeState COMMAND EveronStateTests)
 
+
+add_executable(EveronUpdateTests tests/UpdateTests.m src/UpdateManifest.m)
+target_include_directories(EveronUpdateTests PRIVATE src)
+target_compile_options(EveronUpdateTests PRIVATE -Wall -Wextra -Wpedantic -Werror -fobjc-arc)
+target_link_libraries(EveronUpdateTests PRIVATE "-framework Foundation" "-framework Security")
+add_test(NAME NativeUpdateManifest COMMAND EveronUpdateTests)
