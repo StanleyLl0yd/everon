@@ -8,6 +8,7 @@
 #include <mach/machine.h>
 #include <mach-o/loader.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -346,4 +347,39 @@ NSURL *EveronStageUpdate(NSDictionary<NSString *, id> *offer, NSData *data, NSSt
         preserveQuarantine(original, [root URLByAppendingPathComponent:@"Everon.app" isDirectory:YES]);
     if (!ok) { [NSFileManager.defaultManager removeItemAtURL:root error:NULL]; return nil; }
     return root;
+}
+
+static BOOL sameDirectory(const struct stat *a, const struct stat *b) {
+    return S_ISDIR(a->st_mode) && S_ISDIR(b->st_mode) &&
+        a->st_dev == b->st_dev && a->st_ino == b->st_ino;
+}
+static BOOL directoryAtMatches(int fd, const char *name, const struct stat *expected) {
+    struct stat actual;
+    return fstatat(fd, name, &actual, AT_SYMLINK_NOFOLLOW) == 0 &&
+        sameDirectory(&actual, expected) && actual.st_uid == geteuid();
+}
+EveronBundleSwapResult EveronSwapUpdateBundles(int parentFD, const char *originalName,
+                                             int stageFD, int originalFD, int candidateFD) {
+    if (!originalName) return EveronBundleNotSwapped;
+    size_t length = strnlen(originalName, 256);
+    if (length <= 4 || length == 256 || strchr(originalName, '/') ||
+        strcmp(originalName + length - 4, ".app")) return EveronBundleNotSwapped;
+    struct stat parent, stage, original, candidate;
+    if (fstat(parentFD, &parent) != 0 || fstat(stageFD, &stage) != 0 ||
+        fstat(originalFD, &original) != 0 || fstat(candidateFD, &candidate) != 0 ||
+        !S_ISDIR(parent.st_mode) || !S_ISDIR(stage.st_mode) ||
+        stage.st_uid != geteuid() || (stage.st_mode & 077) ||
+        parent.st_dev != stage.st_dev || original.st_dev != parent.st_dev ||
+        candidate.st_dev != parent.st_dev ||
+        sameDirectory(&parent, &stage) || sameDirectory(&original, &candidate) ||
+        !directoryAtMatches(parentFD, originalName, &original) ||
+        !directoryAtMatches(stageFD, "Everon.app", &candidate)) return EveronBundleNotSwapped;
+    // RENAME_SWAP atomically exchanges existing names on the same filesystem.
+    // The old bundle remains at the fixed private stage name, never deleted here.
+    if (renameatx_np(parentFD, originalName, stageFD, "Everon.app", RENAME_SWAP) != 0)
+        return EveronBundleNotSwapped;
+    if (!directoryAtMatches(parentFD, originalName, &candidate) ||
+        !directoryAtMatches(stageFD, "Everon.app", &original) ||
+        fsync(parentFD) != 0 || fsync(stageFD) != 0) return EveronBundleRecoveryRequired;
+    return EveronBundleSwapped;
 }

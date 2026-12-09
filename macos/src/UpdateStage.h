@@ -18,4 +18,16 @@ FOUNDATION_EXPORT NSDictionary<NSString *, NSData *> * _Nullable EveronReadUpdat
 // No modification of the running bundle or execution occurs here.
 FOUNDATION_EXPORT NSURL * _Nullable EveronStageUpdate(NSDictionary<NSString *, id> *offer, NSData *archive, NSString *currentVersion);
 
+// Native transaction primitive. Only a trusted helper may call this after
+// authenticating the candidate, binding both open bundle descriptors to its
+// installation and waiting for the old process to exit. No path is accepted
+// from release metadata. Reverse the bundle descriptors for rollback.
+typedef NS_ENUM(NSInteger, EveronBundleSwapResult) {
+    EveronBundleNotSwapped,
+    EveronBundleSwapped,
+    EveronBundleRecoveryRequired
+};
+FOUNDATION_EXPORT EveronBundleSwapResult EveronSwapUpdateBundles(int parentFD, const char *originalName,
+                                                                int stageFD, int originalFD, int candidateFD);
+
 NS_ASSUME_NONNULL_END

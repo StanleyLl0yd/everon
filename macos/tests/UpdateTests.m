@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 static void check(BOOL condition, const char *name) {
     if (!condition) { fprintf(stderr, "FAIL: %s\n", name); exit(1); }
@@ -30,6 +32,36 @@ static NSURL *privateRoot(void) {
     free(buffer);
     return root;
 }
+static void testBundleSwap(void) {
+    NSURL *parent = privateRoot();
+    check(parent != nil, "private swap fixture");
+    NSURL *stage = [parent URLByAppendingPathComponent:@"stage" isDirectory:YES];
+    NSURL *original = [parent URLByAppendingPathComponent:@"Renamed Everon.app" isDirectory:YES];
+    NSURL *candidate = [stage URLByAppendingPathComponent:@"Everon.app" isDirectory:YES];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    for (NSURL *directory in @[stage, original, candidate])
+        check([fm createDirectoryAtURL:directory withIntermediateDirectories:NO
+                            attributes:@{NSFilePosixPermissions: @0700} error:NULL], "create swap fixture");
+    NSData *old = [@"old" dataUsingEncoding:NSASCIIStringEncoding];
+    NSData *next = [@"new" dataUsingEncoding:NSASCIIStringEncoding];
+    check([old writeToURL:[original URLByAppendingPathComponent:@"marker"] options:0 error:NULL], "original fixture bytes");
+    check([next writeToURL:[candidate URLByAppendingPathComponent:@"marker"] options:0 error:NULL], "candidate fixture bytes");
+    int p = open(parent.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int s = open(stage.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int o = open(original.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int c = open(candidate.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    check(p >= 0 && s >= 0 && o >= 0 && c >= 0, "open bound swap directories");
+    check(EveronSwapUpdateBundles(p, "../Renamed Everon.app", s, o, c) == EveronBundleNotSwapped, "reject nonlocal original name");
+    check(EveronSwapUpdateBundles(p, "Renamed Everon.app", s, c, o) == EveronBundleNotSwapped, "reject wrong directory identity");
+    check(EveronSwapUpdateBundles(p, "Renamed Everon.app", s, o, c) == EveronBundleSwapped, "atomic native bundle exchange");
+    check([[NSData dataWithContentsOfURL:[original URLByAppendingPathComponent:@"marker"]] isEqual:next] &&
+          [[NSData dataWithContentsOfURL:[candidate URLByAppendingPathComponent:@"marker"]] isEqual:old], "new bundle installed and original retained");
+    check(EveronSwapUpdateBundles(p, "Renamed Everon.app", s, c, o) == EveronBundleSwapped, "atomic native rollback");
+    check([[NSData dataWithContentsOfURL:[original URLByAppendingPathComponent:@"marker"]] isEqual:old] &&
+          [[NSData dataWithContentsOfURL:[candidate URLByAppendingPathComponent:@"marker"]] isEqual:next], "exact original restored and candidate retained");
+    close(c); close(o); close(s); close(p);
+    check([fm removeItemAtURL:parent error:NULL], "remove disposable swap fixture");
+}
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc == 4 && (!strcmp(argv[1],"--verify-archive") || !strcmp(argv[1],"--reject-archive"))) {
@@ -42,6 +74,7 @@ int main(int argc, const char *argv[]) {
             return 0;
         }
         check(argc == 1,"test invocation");
+        testBundleSwap();
         NSData *payload = [@"abc" dataUsingEncoding:NSASCIIStringEncoding];
         NSString *digest = @"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         check(EveronMatchesUpdateAsset(payload,3,digest), "exact signed payload bytes");
