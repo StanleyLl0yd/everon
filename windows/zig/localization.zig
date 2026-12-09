@@ -1,6 +1,6 @@
 const std = @import("std");
 const w = std.unicode.utf8ToUtf16LeStringLiteral;
-pub const version = "3.0.1";
+pub const version = "3.0.2";
 pub const Language = enum(u8) { english, russian, french, german, italian, spanish };
 pub const StringID = enum {
     MenuEnable,

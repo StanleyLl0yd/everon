@@ -7,6 +7,11 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## 3.0.2
+
+- New canonical Awake Sun icon for the executable, tray and dialogs, with ten Windows icon sizes and macOS raster assets for future integration.
+- Load only Everon's own icon in the tray; no unrelated system icon fallback. Use 32-bit bitmap frames for small tray sizes and verify every embedded icon frame against the source ICO.
+
 ## 3.0.1
 
 - Fixed switching and saving timer modes in Settings.

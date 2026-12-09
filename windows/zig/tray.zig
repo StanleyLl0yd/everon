@@ -149,7 +149,10 @@ pub const Tray = struct {
         const height = GetSystemMetrics(50);
         self.active = LoadImageW(instance,a.resource(101),1,width,height,0);
         self.owned = self.active != null;
-        if (!self.owned) self.active = LoadIconW(null,a.resource(32512));
+        // Some resource loaders cannot load a particular size. Retry only the
+        // application's own icon, never silently display an unrelated system icon.
+        if (!self.owned) self.active = LoadIconW(instance,a.resource(101));
+        if (self.active == null) return false;
         self.inactive = muted(self.active,width,height);
         self.data.size = @sizeOf(Notify);
         self.data.hwnd = hwnd;
