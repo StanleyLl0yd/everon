@@ -93,6 +93,24 @@ NSDictionary<NSString *, id> *EveronAuthenticateUpdateManifest(NSData *data, NSD
     return manifest;
 }
 
+#ifndef EVERON_UPDATE_PUBLIC_MODULUS
+#error "Update public key must come from the shared source file"
+#endif
+
+NSDictionary<NSString *, id> *EveronAuthenticatePinnedManifest(NSData *data, NSData *signature, NSString *currentVersion) {
+    NSString *hex = @EVERON_UPDATE_PUBLIC_MODULUS;
+    if (!lowerHex(hex, 768)) return nil;
+    NSMutableData *modulus = [NSMutableData dataWithLength:384];
+    unsigned char *bytes = modulus.mutableBytes;
+    for (NSUInteger i = 0; i < modulus.length; i++) {
+        unichar a = [hex characterAtIndex:2*i], b = [hex characterAtIndex:2*i+1];
+        unsigned int high = a <= '9' ? a - '0' : a - 'a' + 10;
+        unsigned int low = b <= '9' ? b - '0' : b - 'a' + 10;
+        bytes[i] = (unsigned char)((high << 4) | low);
+    }
+    return EveronAuthenticateUpdateManifest(data, signature, modulus, currentVersion);
+}
+
 NSString *EveronParseLatestRelease(NSData *data) {
     if (data.length == 0 || data.length > 512 * 1024) return nil;
     id raw = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];

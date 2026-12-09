@@ -12,6 +12,14 @@ foreach(part MAJOR MINOR PATCH)
 endforeach()
 project(Everon VERSION "${version_MAJOR}.${version_MINOR}.${version_PATCH}" LANGUAGES OBJC)
 option(EVERON_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../windows/zig/update_public_key.hex" everon_update_key_file)
+string(REGEX REPLACE "\n$" "" everon_update_key "${everon_update_key_file}")
+string(LENGTH "${everon_update_key}" everon_update_key_length)
+if(NOT everon_update_key STREQUAL "UNCONFIGURED")
+    if(NOT everon_update_key_length EQUAL 768 OR NOT everon_update_key MATCHES "^[89abcdef][0-9a-f]+[13579bdf]$")
+        message(FATAL_ERROR "Invalid pinned update public key")
+    endif()
+endif()
 
 add_executable(Everon MACOSX_BUNDLE
     src/main.m
@@ -25,6 +33,7 @@ add_executable(Everon MACOSX_BUNDLE
 )
 
 target_include_directories(Everon PRIVATE src)
+target_compile_definitions(Everon PRIVATE EVERON_UPDATE_PUBLIC_MODULUS="${everon_update_key}")
 target_compile_options(Everon PRIVATE -Wall -Wextra -Wpedantic -Wno-deprecated-declarations -fobjc-arc)
 if(EVERON_WARNINGS_AS_ERRORS)
     target_compile_options(Everon PRIVATE -Werror)
@@ -68,6 +77,7 @@ add_test(NAME NativeState COMMAND EveronStateTests)
 
 add_executable(EveronUpdateTests tests/UpdateTests.m src/UpdateManifest.m src/UpdateCheck.m)
 target_include_directories(EveronUpdateTests PRIVATE src)
+target_compile_definitions(EveronUpdateTests PRIVATE EVERON_UPDATE_PUBLIC_MODULUS="${everon_update_key}")
 target_compile_options(EveronUpdateTests PRIVATE -Wall -Wextra -Wpedantic -Werror -fobjc-arc)
 target_link_libraries(EveronUpdateTests PRIVATE "-framework Foundation" "-framework Security")
 add_test(NAME NativeUpdateManifest COMMAND EveronUpdateTests)

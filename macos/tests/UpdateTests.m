@@ -29,6 +29,7 @@ int main(void) {
         NSData *signature = hex(@"358005d962d66620b8ce5a526537fea2cf8aa5682dfe88c58ab4bfd936e922ff55e84b2e64e57ba716eb45cb997efd3088da6a7a4fa8e1162a0b4def959e6f7a84bc03489aedb8bb77d4ce8d60c1e6708969152e7404d23ceeb418d99f6d9ddd952f1ac6a9cc070879abb31736cc495d4d4ada9488078163e6c49149f6270093c7386115546bbd0caafc2085d0188d427debb16e94760a6a5d8452f0652f58d0560ea601ef5c02b244bdebab48d298e8c2ecbf8ba3b6904853aa6a0a3b3c41439ab92aaa2f1af889d72cccb9f19f96cc957bbf0f9e9541674ae8f5a0c336e0962a823e91abbd344e75cbaa4aebd64bc08a8ea1c6568e10dffe8f7abb0bdc62f1a7ff71777e2afecaf89277c126e660a76bf3aa58ddaef967a54f5b485e24415205347c95b4b01256915031eba3517ca2a400a3fec32f821fafc26865543762dffb1ebc693489017ad3fb505cd025ebe8c2703e0e7a6722e650a0ecbc0bd34946e9ff8da691ce39bea21dd26b179084ed28494c808c1abaa216903ddbdfd2ec4c");
         NSDictionary *result = EveronAuthenticateUpdateManifest(manifest, signature, modulus, @"3.3.0");
         check([result[@"version"] isEqualToString:@"3.3.1"], "shared signed fixture");
+        check(!EveronAuthenticatePinnedManifest(manifest, signature, @"3.3.0"), "test key is not a production trust anchor");
         check([result[@"assets"][@"windows-arm64"][@"size"] unsignedIntegerValue] == 851456, "architecture asset");
         check(!EveronAuthenticateUpdateManifest(manifest, signature, modulus, @"3.3.1"), "same version");
         check(!EveronAuthenticateUpdateManifest(manifest, signature, modulus, @"3.4.0"), "downgrade");
