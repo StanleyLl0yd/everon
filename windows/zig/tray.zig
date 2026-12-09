@@ -68,7 +68,11 @@ extern "user32" fn SetForegroundWindow(H) callconv(.c) i32;
 extern "user32" fn TrackPopupMenu(H, u32, i32, i32, i32, H, ?*const a.Rect) callconv(.c) i32;
 extern "user32" fn PostMessageW(H, u32, usize, isize) callconv(.c) i32;
 pub const message = 0x8001;
-const guid: a.Guid = .{ .a = 0x8b5e6f7a, .b = 0x6d8a, .c = 0x4a0c, .d = .{0x9d,0x2e,0x4f,0x7d,0x7a,0x51,0x1c,0x10} };
+const nif_message = 0x01;
+const nif_icon = 0x02;
+const nif_tip = 0x04;
+const nif_info = 0x10;
+const nif_showtip = 0x80;
 fn copy(dst: []u16, src: []const u16) void {
     var n = @min(src.len, dst.len - 1);
     if (n != 0 and n < src.len and src[n-1] >= 0xd800 and src[n-1] <= 0xdbff) n -= 1;
@@ -150,15 +154,14 @@ pub const Tray = struct {
         self.data.size = @sizeOf(Notify);
         self.data.hwnd = hwnd;
         self.data.id = 1;
-        self.data.flags = 0xa7;
+        self.data.flags = nif_message | nif_icon | nif_tip | nif_showtip;
         self.data.callback = message;
-        self.data.guid = guid;
         self.data.icon = self.icon(on);
         copy(&self.data.tip,w("Everon"));
         self.added = Shell_NotifyIconW(0,&self.data)!=0;
         if (!self.added) { self.remove(); return false; }
         self.data.version = 4;
-        self.data.flags = 0x20;
+        self.data.flags = 0;
         if (Shell_NotifyIconW(4,&self.data)==0) { self.remove(); return false; }
         return true;
     }
@@ -167,7 +170,7 @@ pub const Tray = struct {
         return if (self.inactive != null) self.inactive else self.active;
     }
     pub fn remove(self: *Tray) void {
-        if (self.added) { self.data.flags = 0x20; _ = Shell_NotifyIconW(2,&self.data); }
+        if (self.added) { self.data.flags = 0; _ = Shell_NotifyIconW(2,&self.data); }
         if (self.inactive != null) _ = DestroyIcon(self.inactive);
         if (self.owned and self.active != null) _ = DestroyIcon(self.active);
         self.* = .{};
@@ -187,35 +190,41 @@ pub const Tray = struct {
         if (!self.added) return;
         copy(&self.data.title,l.get(lang,.ErrorTitle));
         copy(&self.data.info,text);
-        self.data.flags = 0x30;
+        self.data.flags = nif_info;
         self.data.info_flags = if (warning) 2 else 1;
         _ = Shell_NotifyIconW(1,&self.data);
     }
-    pub fn menu(self: *Tray, s: cfg.Settings, paused: bool, display: bool) u32 {
-        const menu_handle = buildMenu(s,paused,display) orelse return 0;
+    pub fn menu(self: *Tray, s: cfg.Settings, paused: bool, display: bool, dialog: H) u32 {
+        const owner = dialog orelse self.data.hwnd orelse return 0;
+        const menu_handle = buildMenu(s,paused,display,dialog != null) orelse return 0;
         defer _ = DestroyMenu(menu_handle);
         var point: a.Point = .{ .x=0,.y=0 };
         if (GetCursorPos(&point)==0) return 0;
-        _ = SetForegroundWindow(self.data.hwnd);
-        const command = TrackPopupMenu(menu_handle,0x182,point.x,point.y,0,self.data.hwnd,null);
-        _ = PostMessageW(self.data.hwnd,0,0,0);
+        _ = SetForegroundWindow(owner);
+        const command = TrackPopupMenu(menu_handle,0x182,point.x,point.y,0,owner,null);
+        _ = PostMessageW(owner,0,0,0);
         return if (command > 0) @intCast(command) else 0;
     }
 };
 fn refreshFlags(previous: *const Notify, next: *const Notify) u32 {
     var flags: u32 = 0;
-    if (previous.icon != next.icon) flags |= 2;
-    if (!std.mem.eql(u16,&previous.tip,&next.tip)) flags |= 0x84;
-    return if (flags != 0) flags | 0x20 else 0;
+    if (previous.icon != next.icon) flags |= nif_icon;
+    if (!std.mem.eql(u16,&previous.tip,&next.tip)) flags |= nif_tip | nif_showtip;
+    return flags;
 }
 
-fn buildMenu(s: cfg.Settings, paused: bool, display: bool) H {
+fn buildMenu(s: cfg.Settings, paused: bool, display: bool, dialog_open: bool) H {
     const menu_handle = CreatePopupMenu() orelse return null;
     const lang = s.language;
     const t = status(s,paused,display);
     _ = AppendMenuW(menu_handle,1,0,t.slice().ptr);
     _ = AppendMenuW(menu_handle,0x800,0,null);
     _ = AppendMenuW(menu_handle,0,40001,l.get(lang,if (s.enabled) .MenuDisable else .MenuEnable).ptr);
+    if (dialog_open) {
+        _ = AppendMenuW(menu_handle,0x800,0,null);
+        _ = AppendMenuW(menu_handle,0,40004,l.get(lang,.MenuExit).ptr);
+        return menu_handle;
+    }
     if (CreatePopupMenu()) |sub| {
         const ids = [_]l.StringID{.MenuTimer15,.MenuTimer30,.MenuTimer60,.MenuTimer120};
         for ([_]u32{15,30,60,120},0..) |minutes,i| {
@@ -246,18 +255,18 @@ test "tray refresh avoids redundant shell updates and retains independent icon a
     var next = previous;
     try std.testing.expectEqual(@as(u32,0),refreshFlags(&previous,&next));
     copy(&next.tip,w("Everon"));
-    try std.testing.expectEqual(@as(u32,0xa4),refreshFlags(&previous,&next));
+    try std.testing.expectEqual(@as(u32,0x84),refreshFlags(&previous,&next));
     next.icon = @ptrFromInt(0x1000);
-    try std.testing.expectEqual(@as(u32,0xa6),refreshFlags(&previous,&next));
+    try std.testing.expectEqual(@as(u32,0x86),refreshFlags(&previous,&next));
     @memset(&next.tip,0);
-    try std.testing.expectEqual(@as(u32,0x22),refreshFlags(&previous,&next));
+    try std.testing.expectEqual(@as(u32,0x02),refreshFlags(&previous,&next));
 }
 
 test "native tray menu has all commands and checks only the selected active duration" {
     var settings: cfg.Settings = .{ .enabled = true, .language = .english, .timer = .{ .mode = .duration, .duration_minutes = 30 } };
     for ([_]bool{true,false}) |active| {
         settings.enabled = active;
-        const menu_handle = buildMenu(settings,false,false) orelse return error.MenuCreationFailed;
+        const menu_handle = buildMenu(settings,false,false,false) orelse return error.MenuCreationFailed;
         defer _ = DestroyMenu(menu_handle);
         try std.testing.expectEqual(@as(i32,9),GetMenuItemCount(menu_handle));
         try std.testing.expectEqual(@as(u32,40001),GetMenuItemID(menu_handle,2));
@@ -284,4 +293,13 @@ test "tray tooltip copy preserves termination and does not split a surrogate pai
     try std.testing.expectEqualSlices(u16,&[_]u16{'A','B',0,0},&tip);
     copy(&tip,w("abc"));
     try std.testing.expectEqualSlices(u16,&[_]u16{'a','b','c',0},&tip);
+}
+
+test "modal tray menu keeps only toggle and exit actions" {
+    const settings: cfg.Settings = .{};
+    const menu_handle = buildMenu(settings,false,false,true) orelse return error.MenuCreationFailed;
+    defer _ = DestroyMenu(menu_handle);
+    try std.testing.expectEqual(@as(i32,5),GetMenuItemCount(menu_handle));
+    try std.testing.expectEqual(@as(u32,40001),GetMenuItemID(menu_handle,2));
+    try std.testing.expectEqual(@as(u32,40004),GetMenuItemID(menu_handle,4));
 }

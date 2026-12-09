@@ -55,6 +55,23 @@ const deadline_timer = 2;
 const refresh_timer = 3;
 const retry_timer = 4;
 const show_message = 0x8002;
+const wm_timer = 0x113;
+const wm_powerbroadcast = 0x218;
+const pbt_apmresume_suspend = 7;
+const pbt_apmpower_status_change = 0xa;
+const pbt_apmresume_automatic = 0x12;
+const pbt_power_setting_change = 0x8013;
+const wm_contextmenu = 0x7b;
+const nin_select = 0x400;
+const nin_keyselect = 0x401;
+
+fn powerEventResetsKey(event: usize) ?bool {
+    return switch (event) {
+        pbt_apmresume_suspend, pbt_apmresume_automatic => true,
+        pbt_apmpower_status_change, pbt_power_setting_change => false,
+        else => null,
+    };
+}
 
 fn keyWait(due: u64, now: u64) u32 {
     return @intCast(@min(due -| now, std.math.maxInt(u32)));
@@ -85,6 +102,8 @@ const App = struct {
     ac: H = null,
     saver: H = null,
     modal: bool = false,
+    menu_open: bool = false,
+    exit_pending: bool = false,
     closing: bool = false,
     ready: bool = false,
     key_due: u64 = 0,
@@ -188,6 +207,11 @@ const App = struct {
         self.save();
         if (self.settings.notify_toggle) self.notify(if (self.settings.enabled) .NotifyEnabled else .NotifyDisabled);
     }
+    fn finishDialog(self: *App) bool {
+        self.modal = false;
+        if (self.exit_pending and !self.closing) _ = DestroyWindow(self.hwnd);
+        return self.exit_pending or self.closing;
+    }
     fn quick(self: *App, minutes: ?u32, until: bool) void {
         if (self.modal) return;
         var staged = self.settings;
@@ -197,8 +221,7 @@ const App = struct {
         } else {
             self.modal = true;
             const accepted = dialogs.quick(self.instance,self.hwnd,&staged,until);
-            self.modal = false;
-            if (!accepted or self.closing) return;
+            if (self.finishDialog() or !accepted) return;
         }
         const was = self.settings.enabled;
         self.settings.timer = staged.timer;
@@ -210,13 +233,14 @@ const App = struct {
         if (!was and self.settings.enabled and self.settings.notify_toggle) self.notify(.NotifyEnabled);
     }
     fn showSettings(self: *App) void {
-        if (self.modal or self.closing) return;
+        if (self.closing or self.menu_open) return;
+        if (self.modal) { dialogs.activate(); return; }
+        self.settings.auto_start = cfg.autoStartEnabled();
         const original = self.settings;
         var staged = original;
         self.modal = true;
         const accepted = dialogs.showSettings(self.instance,self.hwnd,&staged);
-        self.modal = false;
-        if (!accepted or self.closing) return;
+        if (self.finishDialog() or !accepted) return;
         // A nested modal message loop can expire or toggle the live timer.
         const changed_timer = original.timer.mode != staged.timer.mode or original.timer.duration_minutes != staged.timer.duration_minutes or original.timer.until_time.hour != staged.timer.until_time.hour or original.timer.until_time.minute != staged.timer.until_time.minute;
         staged.enabled = self.settings.enabled;
@@ -247,9 +271,13 @@ const App = struct {
                 if (self.modal) return;
                 self.modal = true;
                 dialogs.about(self.instance,self.hwnd,self.settings.language);
-                self.modal = false;
+                _ = self.finishDialog();
             },
-            40004 => { if (!self.modal) _ = DestroyWindow(self.hwnd); },
+            40004 => {
+                if (self.modal) {
+                    if (dialogs.cancelActive()) self.exit_pending = true else dialogs.activate();
+                } else _ = DestroyWindow(self.hwnd);
+            },
             40005 => self.quick(15,false),
             40006 => self.quick(30,false),
             40007 => self.quick(60,false),
@@ -312,21 +340,24 @@ fn proc(hwnd: H,msg: u32,wp: usize,lp: isize) callconv(.c) isize {
         tr.message => {
             if (app.expire()) app.apply(true) else app.refresh();
             const event = a.low(@bitCast(lp));
-            if (event == 0x205 or event == 0x7b) {
-                if (!app.modal) {
-                    app.modal = true;
-                    const selected = app.tray.menu(app.settings,app.paused,app.power.display);
-                    app.modal = false;
+            if (event == wm_contextmenu) {
+                if (!app.menu_open) {
+                    const owner = if (app.modal) dialogs.menuOwner() else null;
+                    if (app.modal and owner == null) { dialogs.activate(); return 0; }
+                    app.menu_open = true;
+                    const selected = app.tray.menu(app.settings,app.paused,app.power.display,owner);
+                    app.menu_open = false;
                     if (!app.closing) app.command(selected);
                 }
-            } else if (event == 0x202 or event == 0x400 or event == 0x401) app.showSettings();
+            } else if (event == nin_select or event == nin_keyselect) app.showSettings();
             return 0;
         },
         show_message => { app.showSettings(); return 0; },
+        0x10 => { if (!app.menu_open) app.command(40004); return 0; },
         0x312 => { if (wp == 1 and app.hotkey_registered) app.toggle(); return 0; },
-        0x113 => { app.timer(wp); return 0; },
-        0x218 => {
-            if (wp == 0x8013 or wp == 0x12 or wp == 7 or wp == 0xa) app.apply(true);
+        wm_timer => { app.timer(wp); return 0; },
+        wm_powerbroadcast => {
+            if (powerEventResetsKey(wp)) |reset_key| app.apply(reset_key);
             return 1;
         },
         0x1e => { app.apply(false); return 0; },
@@ -360,7 +391,12 @@ pub fn main() u8 {
     app.hwnd = CreateWindowExW(0,class,w("Everon"),0xcf0000,0,0,0,0,null,null,app.instance,null);
     if (app.hwnd == null) return 1;
     defer { if (!app.closing) _ = DestroyWindow(app.hwnd); }
-    if (!app.tray.add(app.hwnd,app.instance,app.settings.enabled)) { app.warn(.ErrorTrayIcon); return 1; }
+    // Explorer may not be ready when Windows starts the application.
+    for (0..20) |attempt| {
+        if (app.tray.add(app.hwnd,app.instance,app.settings.enabled)) break;
+        if (attempt < 19) Sleep(500);
+    }
+    if (!app.tray.added) { app.warn(.ErrorTrayIcon); return 1; }
     if (app.settings.enabled) app.settings.timer.restoreDeadline();
     app.ac = RegisterPowerSettingNotification(app.hwnd,&source_guid,0);
     app.saver = RegisterPowerSettingNotification(app.hwnd,&saver_guid,0);
@@ -384,4 +420,12 @@ test "key timer rejects stale delivery and handles delayed delivery" {
     const new_due: u64 = 1800 + 1000;
     try std.testing.expectEqual(@as(u32, 800), keyWait(new_due,2000));
     try std.testing.expectEqual(@as(u32, 0), keyWait(new_due,2800));
+}
+
+test "power status notifications preserve key cadence unless resuming" {
+    try std.testing.expectEqual(@as(?bool, false), powerEventResetsKey(pbt_apmpower_status_change));
+    try std.testing.expectEqual(@as(?bool, false), powerEventResetsKey(pbt_power_setting_change));
+    try std.testing.expectEqual(@as(?bool, true), powerEventResetsKey(pbt_apmresume_suspend));
+    try std.testing.expectEqual(@as(?bool, true), powerEventResetsKey(pbt_apmresume_automatic));
+    try std.testing.expectEqual(@as(?bool, null), powerEventResetsKey(0));
 }
