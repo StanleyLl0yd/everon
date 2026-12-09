@@ -7,6 +7,14 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## 3.0.1
+
+- Fixed switching and saving timer modes in Settings.
+- Register the tray icon by window and ID so the unsigned portable executable can move; retry registration during startup.
+- Preserve the periodic key deadline across ordinary power notifications.
+- Show hours and minutes in time pickers, refresh autostart on opening Settings, and handle version-4 tray callbacks once.
+- Added native regression checks for all six timer mode transitions and launching the executable from another directory.
+
 ## 3.0.0
 
 - Rewritten in native Zig/Win32 for Windows 10/11 x64, retaining the user-facing features, interface and six languages.

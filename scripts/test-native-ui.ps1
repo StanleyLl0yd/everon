@@ -120,6 +120,12 @@ public static class EveronRuntimeProbe {
         if (SendMessageTimeoutW(dialog,0x111,(UIntPtr)(uint)(0x10000|id),control,0x22,1000,out result) == IntPtr.Zero) return false;
         return SendMessageTimeoutW(control,0x147,UIntPtr.Zero,IntPtr.Zero,0x22,1000,out result) != IntPtr.Zero && result.ToUInt64() == index;
     }
+    public static bool ClickButton(IntPtr dialog, int id, int pid) {
+        var control = GetDlgItem(dialog,id);
+        UIntPtr result;
+        return OwnWindow(dialog,pid) && OwnWindow(control,pid) && IsWindowEnabled(control) &&
+            SendMessageTimeoutW(control,0x00F5,UIntPtr.Zero,IntPtr.Zero,0x22,1000,out result) != IntPtr.Zero;
+    }
     public static bool SetChecked(IntPtr dialog, int id, int pid, bool value) {
         var control = GetDlgItem(dialog,id);
         UIntPtr result;
@@ -253,7 +259,7 @@ public static class EveronRuntimeProbe {
     }
     public static int TrayResult(IntPtr window) {
         var id = new Identifier { Size=(uint)Marshal.SizeOf(typeof(Identifier)), Window=window, Id=1,
-            Guid=new Guid("8b5e6f7a-6d8a-4a0c-9d2e-4f7d7a511c10") };
+            Guid=Guid.Empty };
         Rect rect;
         return Shell_NotifyIconGetRect(ref id, out rect);
     }
@@ -359,6 +365,33 @@ function Close-OwnedSettings($process, [IntPtr]$window, [IntPtr]$dialog, [bool]$
         throw 'Cannot close owned settings'
     }
     Wait-Responsive $process $window
+}
+function Test-TimerModeTransitions($process, [IntPtr]$window) {
+    $ids = @(1015,1016,1019)
+    # Start indefinite. Visit all six directed transitions, then restore indefinite.
+    $previous = 0
+    foreach ($mode in @(1,2,0,2,1,0)) {
+        $dialog = Open-OwnedSettings $process $window
+        foreach ($index in 0..2) {
+            if ([EveronRuntimeProbe]::Checked($dialog,$ids[$index],$process.Id) -ne ($index -eq $previous)) {
+                throw "Incorrect loaded radio state for mode $previous"
+            }
+        }
+        if (-not [EveronRuntimeProbe]::ClickButton($dialog,$ids[$mode],$process.Id)) {
+            throw "Cannot click timer radio $mode"
+        }
+        foreach ($index in 0..2) {
+            if ([EveronRuntimeProbe]::Checked($dialog,$ids[$index],$process.Id) -ne ($index -eq $mode)) {
+                throw "Radio buttons are not mutually exclusive: $previous -> $mode"
+            }
+        }
+        Close-OwnedSettings $process $window $dialog $true
+        if ((Get-ItemPropertyValue $key -Name TimerMode) -ne $mode) {
+            throw "Timer mode not persisted: $previous -> $mode"
+        }
+        $previous = $mode
+    }
+    return 'PASS'
 }
 function Assert-Language($process, [IntPtr]$dialog, [int]$index, [string]$label) {
     if (-not [EveronRuntimeProbe]::SelectCombo($dialog,1005,$process.Id,$index)) { throw "Cannot select language index $index" }
@@ -533,7 +566,7 @@ function Invoke-OwnedMenuItem($process, [IntPtr]$window, [string]$name) {
 function Open-OwnedTrayMenu($process, [IntPtr]$window) {
     Wait-Responsive $process $window
     if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
-        -not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x10205)) {
+        -not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x1007b)) {
         throw 'Cannot open owned native tray menu'
     }
 }
@@ -587,6 +620,7 @@ function Test-OwnedTrayMenu($process, [IntPtr]$window, $checks) {
     # Exercise owned-window handlers, not actual Explorer restart, sleep or clock changes.
     foreach ($event in @(
         @{name='taskbarCreatedCallback';message=$taskbarCreated;wparam=0},
+        @{name='powerStatusCallback';message=0x218;wparam=0xa},
         @{name='resumeAutomaticCallback';message=0x218;wparam=0x12},
         @{name='resumeSuspendCallback';message=0x218;wparam=7},
         @{name='timeChangeCallback';message=0x1e;wparam=0}
@@ -681,7 +715,7 @@ function Test-TrayHotkeyLifecycle([string]$exe) {
         if ([EveronRuntimeProbe]::TrayResult($window) -ne 0) { throw 'Native tray rectangle unavailable' }
         $result.checks.trayRegistered = 'PASS'
         if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
-            -not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x10202)) {
+            -not [EveronRuntimeProbe]::PostMessageW($window,0x8001,[UIntPtr]::Zero,[IntPtr]0x10400)) {
             throw 'Cannot deliver tray callback to owned window'
         }
         $dialog = Wait-OwnedSettings $process $window
@@ -743,6 +777,7 @@ try {
         if ([EveronRuntimeProbe]::TrayResult($window) -ne 0) { throw 'Native tray registration failed' }
         $settingsChecks = Test-SettingsLifecycle $process $window $exe
         $settingsChecks.languageAutoStart = Test-LanguageAutoStart $process $window $exe
+        $settingsChecks.timerModeTransitions = Test-TimerModeTransitions $process $window
         if (-not [EveronRuntimeProbe]::OwnWindow($window,$process.Id) -or
             -not [EveronRuntimeProbe]::PostMessageW($window,0x10,[UIntPtr]::Zero,[IntPtr]::Zero)) {
             throw 'Cannot close owned application window'
@@ -756,7 +791,16 @@ try {
     if ($timerRows.Count -ne 6 -or @($timerRows | Where-Object status -ne 'PASS').Count -ne 0) {
         throw 'Native timer lifecycle failed'
     }
-    $trayHotkey = Test-TrayHotkeyLifecycle $exe
+    $portableDir = Join-Path $env:RUNNER_TEMP ("Everon-portable-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $portableDir | Out-Null
+    try {
+        $portableExe = Join-Path $portableDir "Everon.exe"
+        Copy-Item -LiteralPath $exe -Destination $portableExe
+        if ((Get-FileHash $portableExe).Hash -ne (Get-FileHash $exe).Hash) { throw "Portable copy hash mismatch" }
+        $trayHotkey = Test-TrayHotkeyLifecycle $portableExe
+    } finally {
+        Remove-Item -LiteralPath $portableDir -Recurse -Force
+    }
     if ($trayHotkey.status -ne 'PASS') { throw 'Native tray/hotkey lifecycle failed' }
     $completed = $true
 } finally {

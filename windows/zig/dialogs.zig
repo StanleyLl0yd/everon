@@ -44,7 +44,10 @@ fn selection(hwnd: H, id: i32) usize {
     const n = combo(hwnd, id, 0x147, 0, 0);
     return if (n < 0) 0 else @intCast(n);
 }
-fn setTime(hwnd: H, id: i32, time: *const tm.SystemTime) void { _ = combo(hwnd, id, 0x1002, 0, a.param(time)); }
+fn setTime(hwnd: H, id: i32, time: *const tm.SystemTime) void {
+    _ = combo(hwnd, id, 0x1032, 0, a.param(w("HH:mm").ptr)); // DTM_SETFORMATW
+    _ = combo(hwnd, id, 0x1002, 0, a.param(time));
+}
 fn getTime(hwnd: H, id: i32) ?tm.SystemTime {
     var time: tm.SystemTime = undefined;
     if (combo(hwnd, id, 0x1001, 0, a.param(&time)) != 0) return null;
