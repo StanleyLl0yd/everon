@@ -67,12 +67,19 @@ pub const StringID = enum {
     ErrorTrayIcon,
     ErrorAlreadyRunning,
     ErrorTitle,
+    MenuCheckUpdates,
+    SettingsAutoUpdate,
+    UpdateChecking,
+    UpdateCurrent,
+    UpdateFailed,
+    UpdateAvailable,
+    UpdateOpenRelease,
 };
 const names = [_][:0]const u16{ w("English"), w("Русский"), w("Français"), w("Deutsch"), w("Italiano"), w("Español") };
 const codes = [_][:0]const u16{ w("en"), w("ru"), w("fr"), w("de"), w("it"), w("es") };
 const strings = blk: {
     @setEvalBranchQuota(1000000);
-    break :blk [64][6][:0]const u16{
+    break :blk [71][6][:0]const u16{
     .{ w("Enable"), w("Включить"), w("Activer"), w("Aktivieren"), w("Attiva"), w("Activar") },
     .{ w("Disable"), w("Отключить"), w("Désactiver"), w("Deaktivieren"), w("Disattiva"), w("Desactivar") },
     .{ w("Settings"), w("Настройки"), w("Paramètres"), w("Einstellungen"), w("Impostazioni"), w("Configuración") },
@@ -137,6 +144,13 @@ const strings = blk: {
     .{ w("Failed to create tray icon.\nThe application may not function correctly."), w("Не удалось создать иконку в трее.\nПриложение может работать некорректно."), w("Impossible de créer l'icône de la barre d'état.\nL'application peut ne pas fonctionner correctement."), w("Tray-Symbol konnte nicht erstellt werden.\nDie Anwendung funktioniert möglicherweise nicht korrekt."), w("Impossibile creare l'icona nella barra.\nL'applicazione potrebbe non funzionare correttamente."), w("No se pudo crear el icono de la bandeja.\nLa aplicación puede no funcionar correctamente.") },
     .{ w("Everon is already running.\nCheck the system tray for the icon."), w("Everon уже запущен.\nПроверьте системный трей."), w("Everon est déjà en cours d'exécution.\nVérifiez la barre d'état système."), w("Everon läuft bereits.\nÜberprüfen Sie die Taskleiste."), w("Everon è già in esecuzione.\nControlla la barra di sistema."), w("Everon ya está en ejecución.\nRevisa la bandeja del sistema.") },
     .{ w("Everon"), w("Everon"), w("Everon"), w("Everon"), w("Everon"), w("Everon") },
+    .{ w("Check for updates..."), w("Проверить обновления..."), w("Rechercher des mises à jour..."), w("Nach Updates suchen..."), w("Cerca aggiornamenti..."), w("Buscar actualizaciones...") },
+    .{ w("Check for updates daily"), w("Проверять обновления раз в сутки"), w("Rechercher les mises à jour chaque jour"), w("Täglich nach Updates suchen"), w("Cerca aggiornamenti ogni giorno"), w("Buscar actualizaciones a diario") },
+    .{ w("Checking for updates..."), w("Проверяем обновления..."), w("Recherche de mises à jour..."), w("Suche nach Updates..."), w("Ricerca aggiornamenti..."), w("Buscando actualizaciones...") },
+    .{ w("You have the latest version of Everon."), w("У вас актуальная версия Everon."), w("Vous avez la dernière version d’Everon."), w("Everon ist auf dem neuesten Stand."), w("Hai già l’ultima versione di Everon."), w("Tienes la última versión de Everon.") },
+    .{ w("Could not check or verify the update. Please try again later."), w("Не удалось проверить наличие или подлинность обновления. Попробуйте позже."), w("Impossible de vérifier la mise à jour. Réessayez plus tard."), w("Das Update konnte nicht geprüft oder verifiziert werden. Versuchen Sie es später erneut."), w("Impossibile controllare o verificare l’aggiornamento. Riprova più tardi."), w("No se pudo comprobar o verificar la actualización. Inténtalo más tarde.") },
+    .{ w("New version available: "), w("Доступна новая версия: "), w("Nouvelle version disponible : "), w("Neue Version verfügbar: "), w("Nuova versione disponibile: "), w("Nueva versión disponible: ") },
+    .{ w("Open the official release page?"), w("Открыть официальную страницу релиза?"), w("Ouvrir la page officielle de la version ?"), w("Offizielle Release-Seite öffnen?"), w("Aprire la pagina ufficiale della versione?"), w("¿Abrir la página oficial de la versión?") },
     };
 };
 

@@ -181,6 +181,7 @@ fn buildMenu(s: cfg.Settings, paused: bool, display: bool, dialog_open: bool) H 
     _ = AppendMenuW(menu_handle,0x800,0,null);
     _ = AppendMenuW(menu_handle,0,40002,l.get(lang,.MenuSettings).ptr);
     _ = AppendMenuW(menu_handle,0,40003,l.get(lang,.MenuAbout).ptr);
+    _ = AppendMenuW(menu_handle,0,40011,l.get(lang,.MenuCheckUpdates).ptr);
     _ = AppendMenuW(menu_handle,0x800,0,null);
     _ = AppendMenuW(menu_handle,0,40004,l.get(lang,.MenuExit).ptr);
     return menu_handle;
@@ -208,11 +209,12 @@ test "native tray menu has all commands and checks only the selected active dura
         settings.enabled = active;
         const menu_handle = buildMenu(settings,false,false,false) orelse return error.MenuCreationFailed;
         defer _ = DestroyMenu(menu_handle);
-        try std.testing.expectEqual(@as(i32,9),GetMenuItemCount(menu_handle));
+        try std.testing.expectEqual(@as(i32,10),GetMenuItemCount(menu_handle));
         try std.testing.expectEqual(@as(u32,40001),GetMenuItemID(menu_handle,2));
         try std.testing.expectEqual(@as(u32,40002),GetMenuItemID(menu_handle,5));
         try std.testing.expectEqual(@as(u32,40003),GetMenuItemID(menu_handle,6));
-        try std.testing.expectEqual(@as(u32,40004),GetMenuItemID(menu_handle,8));
+        try std.testing.expectEqual(@as(u32,40011),GetMenuItemID(menu_handle,7));
+        try std.testing.expectEqual(@as(u32,40004),GetMenuItemID(menu_handle,9));
         const sub = GetSubMenu(menu_handle,3) orelse return error.SubmenuCreationFailed;
         try std.testing.expectEqual(@as(i32,7),GetMenuItemCount(sub));
         for (0..4) |i| {

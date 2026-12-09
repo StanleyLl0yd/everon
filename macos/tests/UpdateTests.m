@@ -1,5 +1,6 @@
 #import "UpdateManifest.h"
 #import "UpdateCheck.h"
+#import "UpdateSchedule.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -20,6 +21,22 @@ static NSData *hex(NSString *text) {
 }
 int main(void) {
     @autoreleasepool {
+        uint64_t now = EveronUpdateDayMs * 100;
+        check(EveronUpdateInitialDelay(0, now) == 0, "first launch due");
+        check(EveronUpdateInitialDelay(now - EveronUpdateDayMs, now) == 0, "missed day due");
+        check(EveronUpdateInitialDelay(now - 100, now) == EveronUpdateDayMs - 100, "restart preserves interval");
+        check(EveronUpdateInitialDelay(now + EveronUpdateDayMs * 10, now) == EveronUpdateDayMs, "future timestamp bounded");
+        EveronUpdateSchedule *schedule = [EveronUpdateSchedule new];
+        [schedule restoreLast:now-100 now:now tick:500];
+        check(![schedule startAutomatic:YES manual:NO tick:500], "not due");
+        check(![schedule startAutomatic:NO manual:NO tick:500+EveronUpdateDayMs], "disabled");
+        check([schedule startAutomatic:YES manual:NO tick:500+EveronUpdateDayMs], "due after sleep");
+        check(![schedule startAutomatic:YES manual:YES tick:501+EveronUpdateDayMs] && schedule.manual, "coalesce manual");
+        check([schedule completeAt:520+EveronUpdateDayMs], "manual result");
+        check([schedule remainingAt:520+EveronUpdateDayMs] == EveronUpdateDayMs, "complete resets interval");
+        check([schedule reconciledAttemptAt:now tick:1520+EveronUpdateDayMs] == now-1000, "clock reconciliation");
+        check([schedule startAutomatic:NO manual:YES tick:2520+EveronUpdateDayMs], "manual independent of preference");
+        check([schedule completeAt:2521+EveronUpdateDayMs], "manual complete");
         NSData *latest = [@"{\"tag_name\":\"v3.10.0\",\"draft\":false,\"prerelease\":false,\"ignored\":\"https://example.invalid\"}" dataUsingEncoding:NSUTF8StringEncoding];
         check([EveronParseLatestRelease(latest) isEqualToString:@"3.10.0"], "stable release discovery");
         for (NSString *bad in @[@"{}", @"[]", @"{\"tag_name\":\"v3.3.1-rc1\",\"draft\":false,\"prerelease\":false}", @"{\"tag_name\":\"v3.3.1\",\"draft\":true,\"prerelease\":false}", @"{\"tag_name\":\"v3.3.1\",\"draft\":0,\"prerelease\":false}"]) {

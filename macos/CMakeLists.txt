@@ -30,6 +30,7 @@ add_executable(Everon MACOSX_BUNDLE
     src/RuntimePolicy.m
     src/UpdateManifest.m
     src/UpdateCheck.m
+    src/UpdateSchedule.m
 )
 
 target_include_directories(Everon PRIVATE src)
@@ -75,7 +76,7 @@ target_link_libraries(EveronStateTests PRIVATE "-framework Foundation" "-framewo
 add_test(NAME NativeState COMMAND EveronStateTests)
 
 
-add_executable(EveronUpdateTests tests/UpdateTests.m src/UpdateManifest.m src/UpdateCheck.m)
+add_executable(EveronUpdateTests tests/UpdateTests.m src/UpdateManifest.m src/UpdateCheck.m src/UpdateSchedule.m)
 target_include_directories(EveronUpdateTests PRIVATE src)
 target_compile_definitions(EveronUpdateTests PRIVATE EVERON_UPDATE_PUBLIC_MODULUS="${everon_update_key}")
 target_compile_options(EveronUpdateTests PRIVATE -Wall -Wextra -Wpedantic -Werror -fobjc-arc)

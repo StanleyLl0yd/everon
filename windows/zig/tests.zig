@@ -9,4 +9,5 @@ test {
     _ = @import("main.zig");
     _ = @import("update_manifest.zig");
     _ = @import("update_check.zig");
+    _ = @import("update_schedule.zig");
 }

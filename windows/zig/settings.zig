@@ -87,6 +87,7 @@ pub const Settings = struct {
     respect_battery_saver: bool = false,
     allow_display_on_battery: bool = true,
     notify_toggle: bool = false,
+    auto_update: bool = true,
     auto_start: bool = false,
     enabled: bool = true,
     language: loc.Language = .english,
@@ -114,6 +115,7 @@ pub const Settings = struct {
         self.respect_battery_saver = readBool(key, w("RespectBatterySaver"), self.respect_battery_saver);
         self.allow_display_on_battery = readBool(key, w("AllowDisplayOnBattery"), self.allow_display_on_battery);
         self.notify_toggle = readBool(key, w("ShowToggleNotifications"), self.notify_toggle);
+        self.auto_update = readBool(key, w("AutoUpdateCheck"), self.auto_update);
         self.enabled = readBool(key, w("Enabled"), self.enabled);
         var buffer: [65]u16 = undefined;
         if (readString(key, w("Language"), &buffer, null)) |value| self.language = loc.parse(value);
@@ -143,6 +145,7 @@ pub const Settings = struct {
         ok = writeBool(key, w("RespectBatterySaver"), self.respect_battery_saver) and ok;
         ok = writeBool(key, w("AllowDisplayOnBattery"), self.allow_display_on_battery) and ok;
         ok = writeBool(key, w("ShowToggleNotifications"), self.notify_toggle) and ok;
+        ok = writeBool(key, w("AutoUpdateCheck"), self.auto_update) and ok;
         ok = writeBool(key, w("Enabled"), self.enabled) and ok;
         ok = writeString(key, w("Language"), loc.code(self.language)) and ok;
         var hotkey_buffer: [64]u16 = undefined;
@@ -166,6 +169,28 @@ pub const Settings = struct {
         a.timer.monotonic_deadline_ms = 0;
         b.timer.monotonic_deadline_ms = 0;
         self.dirty = self.dirty or original.dirty or !std.meta.eql(a, b);
+    }
+};
+
+// Separate from the staged Settings dialog so an in-flight check cannot be
+// overwritten by accepting or cancelling a previously opened settings dialog.
+pub const UpdateHistory = struct {
+    last_attempt_ms: u64 = 0,
+    last_notified: u64 = 0,
+    pub fn load(key_path: [*:0]const u16) UpdateHistory {
+        const key = open(key_path) orelse return .{};
+        defer _ = RegCloseKey(key);
+        return .{
+            .last_attempt_ms = read(u64, key, w("LastUpdateAttemptMs"), rrf_qword) orelse 0,
+            .last_notified = read(u64, key, w("LastUpdateNotified"), rrf_qword) orelse 0,
+        };
+    }
+    pub fn save(self: UpdateHistory, key_path: [*:0]const u16) bool {
+        const key = create(key_path) orelse return false;
+        defer _ = RegCloseKey(key);
+        const attempt = write(key, w("LastUpdateAttemptMs"), reg_qword, self.last_attempt_ms);
+        const notified = write(key, w("LastUpdateNotified"), reg_qword, self.last_notified);
+        return attempt and notified;
     }
 };
 
@@ -307,6 +332,8 @@ test "settings round trip and corrupted data" {
     settings.respect_battery_saver = true;
     settings.allow_display_on_battery = false;
     settings.notify_toggle = true;
+    try std.testing.expect(settings.auto_update);
+    settings.auto_update = false;
     settings.language = .german;
     settings.hotkey = .{ .enabled = true, .modifiers = 6, .vk = 'E' };
     settings.timer.mode = .duration;
@@ -318,6 +345,13 @@ test "settings round trip and corrupted data" {
     try std.testing.expectEqual(settings.period_sec, loaded.period_sec);
     try std.testing.expectEqual(settings.virtual_key, loaded.virtual_key);
     try std.testing.expect(loaded.keep_display and loaded.respect_battery_saver and !loaded.allow_display_on_battery and loaded.notify_toggle and loaded.enabled);
+    try std.testing.expect(!loaded.auto_update);
+    const history: UpdateHistory = .{ .last_attempt_ms = 123456789, .last_notified = 0x000300030001 };
+    try std.testing.expect(history.save(test_path.ptr));
+    try std.testing.expectEqual(history, UpdateHistory.load(test_path.ptr));
+    settings.dirty = true;
+    try std.testing.expect(settings.save(test_path.ptr));
+    try std.testing.expectEqual(history, UpdateHistory.load(test_path.ptr));
     try std.testing.expectEqual(settings.language, loaded.language);
     try std.testing.expectEqual(settings.hotkey, loaded.hotkey);
     try std.testing.expectEqual(settings.timer.mode, loaded.timer.mode);
