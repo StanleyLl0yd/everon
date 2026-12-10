@@ -1,0 +1,56 @@
+name: Disposable integrated format and native comparison
+on:
+  push:
+    branches:
+      - test/everon-integrated-format
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned Zig
+        shell: pwsh
+        run: ./scripts/install-zig.ps1
+      - name: Compare format before and after
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./scripts/build.ps1 2>&1 | Tee-Object -FilePath before.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline failed' }
+          $before = (Get-FileHash build/Release/Everon.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          zig fmt windows/zig
+          if ($LASTEXITCODE -ne 0) { throw 'Formatting failed' }
+          zig fmt --check windows/zig
+          if ($LASTEXITCODE -ne 0) { throw 'Format check failed' }
+          $changed = @(git diff --name-only -- windows/zig)
+          foreach ($path in $changed) {
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path))
+            $base64 = [Convert]::ToBase64String($bytes)
+            Write-Host "FMT_BEGIN $path $($bytes.Length) $((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)"
+            for ($offset=0; $offset -lt $base64.Length; $offset+=2048) {
+              Write-Host ("FMT_DATA "+$base64.Substring($offset,[Math]::Min(2048,$base64.Length-$offset)))
+            }
+            Write-Host "FMT_END $path"
+          }
+          ./scripts/build.ps1 2>&1 | Tee-Object -FilePath after.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Formatted build failed' }
+          $after = (Get-FileHash build/Release/Everon.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $a = @(Get-Content before.txt | Where-Object { $_ -match '^\d+/\d+ |^All \d+ tests passed' })
+          $b = @(Get-Content after.txt | Where-Object { $_ -match '^\d+/\d+ |^All \d+ tests passed' })
+          if ($a.Count -lt 2 -or ($a -join "`n") -cne ($b -join "`n")) { throw 'Test output differs' }
+          if ($before -cne $after -or $before -cne 'e0bb7f03ec96dc89164247bb0e92b48cac7e5363f668322bdb781a3a7e44e895') { throw "Integrated executable changed: $before / $after" }
+          Write-Host "INTEGRATED_FORMAT_PASS tests=$($a.Count) sha256=$after"
+      - name: Verify native PE
+        shell: pwsh
+        run: ./scripts/verify-pe.ps1
+      - name: Test native UI and lifecycle
+        shell: pwsh
+        run: ./scripts/test-native-ui.ps1 -MeasureRuntime
+      - name: Test real signed update and rollback
+        shell: pwsh
+        run: ./scripts/test-windows-update.ps1
