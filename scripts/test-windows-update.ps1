@@ -151,6 +151,7 @@ try {
         Set-Acl -LiteralPath $runtime -AclObject $acl
         $credential=[Management.Automation.PSCredential]::new(($env:COMPUTERNAME+'\'+$name),$password)
         $args=@('-NoLogo','-NoProfile','-NonInteractive','-File',('"'+$workerPath+'"'),'-Root',('"'+$root+'"'),'-ExpectedSid',$testSid.Value,'-FixtureKeyName',$fixtureKeyName)
+        if ($simulate) { $args+='-AllowDocumentedArm64ShellLimitation' }
         $stdout=Join-Path $root 'worker.stdout.txt'
         $stderr=Join-Path $root 'worker.stderr.txt'
         $workerProcess=Start-Process -FilePath $pwsh -ArgumentList $args -Credential $credential -LoadUserProfile -WorkingDirectory $runtime -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
@@ -159,7 +160,9 @@ try {
         Get-Content -LiteralPath $stderr | Out-Host
         if ($workerProcess.ExitCode -ne 0) { throw "Standard-user runtime acceptance failed: $($workerProcess.ExitCode)" }
     } else {
-        & $pwsh -NoLogo -NoProfile -NonInteractive -File $workerPath -Root $root -ExpectedSid $identity.User.Value -FixtureKeyName $fixtureKeyName
+        $extra=@()
+        if ($simulate) { $extra+='-AllowDocumentedArm64ShellLimitation' }
+        & $pwsh -NoLogo -NoProfile -NonInteractive -File $workerPath -Root $root -ExpectedSid $identity.User.Value -FixtureKeyName $fixtureKeyName @extra
         if ($LASTEXITCODE -ne 0) { throw 'Standard-user runtime acceptance failed' }
     }
     if ((Get-FileHash (Join-Path $repo 'build/Release/Everon.exe') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $releaseHash) { throw 'Release binary changed' }
