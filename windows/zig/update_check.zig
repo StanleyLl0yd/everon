@@ -184,3 +184,10 @@ test "stable GitHub release discovery is bounded and ignores supplied URLs" {
     const payload = &fetchPayload;
     std.mem.doNotOptimizeAway(payload);
 }
+
+test "cancelled download does not start a network session" {
+    const cancel = std.atomic.Value(bool).init(true);
+    var buffer: [8]u8 = @splat(0xa5);
+    try std.testing.expectError(error.Cancelled,receiveCancellable(w("invalid.invalid"),w("/"),&buffer,false,false,&cancel));
+    try std.testing.expectEqualSlices(u8,&@as([8]u8,@splat(0xa5)),&buffer);
+}

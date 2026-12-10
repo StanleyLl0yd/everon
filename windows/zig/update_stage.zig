@@ -447,10 +447,21 @@ test "native replacement keeps backup and rollback restores exact original bytes
     const retained = try snapshot(&backup,root.info.volume);
     try std.testing.expect(matchesSnapshot(installed,next));
     try std.testing.expect(matchesSnapshot(retained,old));
-    // The same native operation restores the old bytes while retaining the
-    // rejected candidate for diagnosis; never delete the only known backup.
-    try replaceWithBackup(&original,&backup,&rejected,installed,retained);
+    try std.testing.expect(recoverOriginal(&original,&backup,&rejected,old,next));
     try std.testing.expect(matchesSnapshot(try snapshot(&original,root.info.volume),old));
+    try std.testing.expect(matchesSnapshot(try snapshot(&rejected,root.info.volume),next));
+    // Model an interrupted replacement with the original name absent.
+    try std.testing.expect(MoveFileExW(original.slice().ptr,backup.slice().ptr,0)!=0);
+    try std.testing.expect(recoverOriginal(&original,&backup,&rejected,old,next));
+    try std.testing.expect(matchesSnapshot(try snapshot(&original,root.info.volume),old));
+    try std.testing.expect(GetFileAttributesW(backup.slice().ptr)==0xffffffff);
+    // An ambiguous target must not be overwritten even with a valid backup.
+    try std.testing.expect(MoveFileExW(original.slice().ptr,backup.slice().ptr,0)!=0);
+    try writeExclusive(&original,"unrelated",digest("unrelated"));
+    const unrelated = try snapshot(&original,root.info.volume);
+    try std.testing.expect(!recoverOriginal(&original,&backup,&rejected,old,next));
+    try unchangedFile(&original,unrelated);
+    try std.testing.expect(matchesSnapshot(try snapshot(&backup,root.info.volume),old));
     try std.testing.expect(matchesSnapshot(try snapshot(&rejected,root.info.volume),next));
 }
 
