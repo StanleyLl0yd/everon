@@ -1,0 +1,43 @@
+name: Disposable constants ARM64 and merge compatibility
+on:
+  push:
+    branches:
+      - test/zig-constants-arm64-merge
+permissions:
+  contents: read
+jobs:
+  arm64:
+    uses: ./.github/workflows/windows-arm64.yml
+    permissions:
+      contents: read
+  compare:
+    needs: arm64
+    runs-on: ubuntu-latest
+    env:
+      HASH: ${{ needs.arm64.outputs.exe_sha256 }}
+    steps:
+      - name: Confirm unchanged ARM64 executable
+        run: |
+          echo "ARM64_CONSTANTS_SHA256 $HASH"
+          [[ "$HASH" == cccaa52b9385ae721f9cc97c30f542e9fdfcc7675b9356c6f8f2563470ad5aae ]]
+  merge-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Inspect exact merge without changing refs
+        shell: bash
+        run: |
+          set -euo pipefail
+          update=92b75b7780c7cdb676d5357e828c390f191dfd75
+          constants=2cf5ac94032f68684ab538ae879de190fb47f40b
+          git cat-file -e "$update^{commit}"
+          git cat-file -e "$constants^{commit}"
+          rc=0
+          git merge-tree --write-tree --name-only "$update" "$constants" > merge-report.txt || rc=$?
+          cat merge-report.txt
+          [[ "$rc" == 0 || "$rc" == 1 ]]
+          echo "MERGE_TREE_STATUS=$rc"
