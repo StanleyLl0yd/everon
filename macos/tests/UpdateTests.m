@@ -53,6 +53,15 @@ static void testBundleSwap(void) {
     check(p >= 0 && s >= 0 && o >= 0 && c >= 0, "open bound swap directories");
     check(EveronSwapUpdateBundles(p, "../Renamed Everon.app", s, o, c) == EveronBundleNotSwapped, "reject nonlocal original name");
     check(EveronSwapUpdateBundles(p, "Renamed Everon.app", s, c, o) == EveronBundleNotSwapped, "reject wrong directory identity");
+    if (geteuid() != 0) {
+        check(fchmod(p, 0500) == 0, "make disposable parent unwritable");
+        EveronBundleSwapResult refused = EveronSwapUpdateBundles(p, "Renamed Everon.app", s, o, c);
+        check(fchmod(p, 0700) == 0, "restore parent permissions");
+        check(refused == EveronBundleNotSwapped, "unwritable parent refuses bundle exchange");
+        check([[NSData dataWithContentsOfURL:[original URLByAppendingPathComponent:@"marker"]] isEqual:old] &&
+              [[NSData dataWithContentsOfURL:[candidate URLByAppendingPathComponent:@"marker"]] isEqual:next],
+              "unwritable parent preserves both bundles");
+    }
     check(EveronSwapUpdateBundles(p, "Renamed Everon.app", s, o, c) == EveronBundleSwapped, "atomic native bundle exchange");
     check([[NSData dataWithContentsOfURL:[original URLByAppendingPathComponent:@"marker"]] isEqual:next] &&
           [[NSData dataWithContentsOfURL:[candidate URLByAppendingPathComponent:@"marker"]] isEqual:old], "new bundle installed and original retained");

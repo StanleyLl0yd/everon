@@ -196,7 +196,8 @@ try {
     $expectedSid=if ($testUser) {$testUser.SID.Value} else {$identity.User.Value}
     if ($accepted.userSid -cne $expectedSid -or $accepted.tokenElevation -ne 0 -or
         $accepted.architecture -cne $expectedArch -or $accepted.session -ne (Get-Process -Id $PID).SessionId -or
-        $accepted.transactionSuccess -cne 'PASS' -or $accepted.transactionRollback -cne 'PASS') {
+        $accepted.transactionSuccess -cne 'PASS' -or $accepted.transactionRollback -cne 'PASS' -or
+        $accepted.unwritableParent -cne 'PASS') {
         throw 'Independent native transaction evidence mismatch'
     }
     if ($accepted.status -ceq 'COMBINED_PENDING_PARENT_VERIFICATION') {

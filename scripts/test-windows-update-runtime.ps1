@@ -151,8 +151,8 @@ function Seed-State {
     New-ItemProperty $keyPath -Name TimerEndUtc -Value $deadline -PropertyType QWord -Force | Out-Null
     $deadline
 }
-function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[string]$windowClass='EveronMainWindow',[string]$windowTitle='Everon') {
-    $directory=Join-Path $runtime $name
+function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[string]$windowClass='EveronMainWindow',[string]$windowTitle='Everon',[switch]$ReadOnlyParent) {
+    $directory=Join-Path $runtime ($name+' тест')
     New-Item -ItemType Directory -Path $directory | Out-Null
     $acl=[Security.AccessControl.DirectorySecurity]::new()
     $acl.SetOwner($identity.User)
@@ -174,10 +174,29 @@ function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[s
     }
     New-Item -ItemType File -Path (Join-Path $directory 'fixture-request') | Out-Null
     $timerEnd=Seed-State
+    $deny=$null
     try {
+        if ($ReadOnlyParent) {
+            $deny=[Security.AccessControl.FileSystemAccessRule]::new($identity.User,'CreateDirectories','None','None','Deny')
+            $acl.AddAccessRule($deny)
+            Set-Acl -LiteralPath $directory -AclObject $acl
+        }
         $launched=Start-Process -FilePath $original -WorkingDirectory $directory -PassThru
         $launchedPid=$launched.Id
         Write-Host "Launched standard-user fixture PID $launchedPid"
+        if ($ReadOnlyParent) {
+            if (!$launched.WaitForExit(20000) -or $launched.ExitCode -ne 78) { throw 'Unwritable parent did not refuse staging' }
+            $errorPath=Join-Path $directory 'fixture-error'
+            if (!(Test-Path -LiteralPath $errorPath) -or [IO.File]::ReadAllText($errorPath) -cne 'CreateStage' -or
+                (Get-FileHash $original -Algorithm SHA256).Hash.ToLowerInvariant() -cne $oldHash -or
+                (Get-FileHash $candidate -Algorithm SHA256).Hash.ToLowerInvariant() -cne $nextHash -or
+                @(Get-ChildItem -LiteralPath $directory -Directory -Force -Filter '.everon-update-*').Count -ne 0 -or
+                @(Get-OwnedProcesses $directory).Count -ne 0) { throw 'Unwritable parent refusal did not preserve the original installation' }
+            $state=Get-ItemProperty -LiteralPath $keyPath
+            if ($state.Enabled -ne 1 -or $state.TimerEndUtc -ne $timerEnd -or $state.AutoUpdateCheck -ne 0) { throw 'Refused staging changed timer/settings' }
+            Write-Host 'PASS: signed update staging denied by directory permissions; original and candidate unchanged'
+            return
+        }
         $until=[DateTime]::UtcNow.AddSeconds(110)
         $expected=if ($rollback) {$oldHash} else {$nextHash}
         $initialPid=0; $passed=$false
@@ -218,6 +237,10 @@ function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[s
         if (!$active[0].WaitForExit(10000) -or $active[0].ExitCode -ne 0) { throw 'Relaunched app did not quit normally' }
         Write-Host "PASS: $name; exact image, native startup, timer/settings and cleanup/recovery"
     } finally {
+        if ($deny) {
+            $acl.RemoveAccessRuleSpecific($deny)
+            Set-Acl -LiteralPath $directory -AclObject $acl
+        }
         Stop-OwnedProcesses $directory
         Remove-Item -LiteralPath $keyPath -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $directory -Recurse -Force
@@ -228,6 +251,8 @@ try {
     $acceptance.transactionSuccess='PASS'
     Test-Update 'transaction-rollback' (Join-Path $root 'transaction-old.exe') (Join-Path $root 'transaction-failed.exe') $true 'EveronTransactionFixtureWindow' 'Everon transaction fixture'
     $acceptance.transactionRollback='PASS'
+    Test-Update 'unwritable-parent' (Join-Path $root 'transaction-old.exe') (Join-Path $root 'transaction-new.exe') $false 'EveronTransactionFixtureWindow' 'Everon transaction fixture' -ReadOnlyParent
+    $acceptance.unwritableParent='PASS'
     Write-Host 'Independent native signed transaction fixture passed'
     $mode=Get-NativeShellMode
     if ($mode -eq 'CROSS_USER_HOSTED_SHELL_PENDING_VERIFICATION') {

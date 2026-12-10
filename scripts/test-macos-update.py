@@ -153,7 +153,7 @@ def package(app, output_path):
 
 
 def run_case(root, old_app, candidate_zip, tag, modulus, key, signer, rollback, quit_tool):
-    install = root / ("rollback" if rollback else "success")
+    install = root / ("rollback тест" if rollback else "success тест")
     install.mkdir(mode=0o700)
     original = install / "Renamed Everon.app"
     shutil.copytree(old_app, original)
