@@ -52,9 +52,15 @@ On Windows, click the sun icon to open settings or right-click for quick actions
 
 Moving your portable Windows EXE? Re-enable autostart if you use it, so Windows knows where to find it.
 
+## Updates in 3.3.0
+
+Install 3.3.0 manually from the official release to get the built-in updater. Use **Check for updates** in the tray or menu bar to review a newer stable version and its download size, or open the official release notes. Automatic checks run daily while Everon is open and can be disabled in Settings. Nothing is downloaded or installed without your explicit action.
+
+Everon verifies signed update metadata and the exact platform download before replacing the app. It preserves settings and an active timer and attempts to restore the previous version if startup fails. If the current location cannot be updated safely, download the new version manually. On macOS, use a writable, user-owned application location and follow normal Gatekeeper prompts.
+
 ## Quiet by design
 
-Everon works with native operating-system power controls. It doesn't need an online account, a cloud service or a large runtime framework. Your preferences stay on your computer.
+Everon works with native operating-system power controls. It doesn't need an online account, a cloud service or a large runtime framework. Your preferences stay on your computer. Update checks use the public GitHub Releases service; no account or telemetry is required.
 
 It prevents automatic sleep; it does not override manual lock, sleep, shutdown or organizational security policies. Your computer should still listen to you, not the other way around.
 
