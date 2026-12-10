@@ -1,0 +1,49 @@
+name: Disposable Zig format baseline
+on:
+  push:
+    branches:
+      - test/zig-format-baseline
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned Zig
+        shell: pwsh
+        run: ./scripts/install-zig.ps1
+      - name: Baseline, format and compare
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((zig version) -cne '0.17.1') { throw 'Incorrect Zig version' }
+          ./scripts/build.ps1 2>&1 | Tee-Object -FilePath before.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline failed' }
+          $before = Get-FileHash build/Release/Everon.exe -Algorithm SHA256
+          zig fmt windows/zig
+          if ($LASTEXITCODE -ne 0) { throw 'Formatting failed' }
+          zig fmt --check windows/zig
+          if ($LASTEXITCODE -ne 0) { throw 'Format check failed' }
+          $changed = @(git diff --name-only -- windows/zig)
+          if ($changed.Count -eq 0) { throw 'Expected format changes' }
+          if (@(git diff --name-only | Where-Object { $_ -notlike 'windows/zig/*.zig' }).Count) { throw 'Unexpected changes' }
+          ./scripts/build.ps1 2>&1 | Tee-Object -FilePath after.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Formatted build failed' }
+          $after = Get-FileHash build/Release/Everon.exe -Algorithm SHA256
+          $a = @(Get-Content before.txt | Where-Object { $_ -match '^\d+/\d+ |^All \d+ tests passed|^Version consistency verified:' })
+          $b = @(Get-Content after.txt | Where-Object { $_ -match '^\d+/\d+ |^All \d+ tests passed|^Version consistency verified:' })
+          if ($a.Count -lt 2 -or ($a -join "`n") -cne ($b -join "`n")) { throw 'Test output differs' }
+          Write-Host "FORMAT_COMPARISON_PASS tests=$($a.Count) before=$($before.Hash) after=$($after.Hash)"
+          foreach ($path in $changed) {
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path))
+            $base64 = [Convert]::ToBase64String($bytes)
+            Write-Host "FMT_BEGIN $path $($bytes.Length) $((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)"
+            for ($offset=0; $offset -lt $base64.Length; $offset+=2048) {
+              Write-Host ("FMT_DATA "+$base64.Substring($offset,[Math]::Min(2048,$base64.Length-$offset)))
+            }
+            Write-Host "FMT_END $path"
+          }
