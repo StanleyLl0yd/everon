@@ -986,7 +986,7 @@ try {
             if ($original.Split($declaration,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected Shell boundary' }
             $replacement = 'fn Shell_NotifyIconW(action: u32, data: *Notify) callconv(.c) i32 { return if (data.size == @sizeOf(Notify) and action <= 4) 1 else 0; }'
             $original = $original.Replace($declaration,$replacement)
-            $selection = 'const command = TrackPopupMenu(menu_handle,0x182,point.x,point.y,0,owner,null);'
+            $selection = 'const command = TrackPopupMenu(menu_handle, 0x182, point.x, point.y, 0, owner, null);'
             if ($original.Split($selection,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected popup selection boundary' }
             $original = $original.Replace($selection,'const command = testMenuSelection(menu_handle,test_selection);')
             $original += @'
@@ -1014,7 +1014,7 @@ fn testMenuSelection(menu_handle: H, selected: u32) i32 {
             [IO.File]::WriteAllText($traySource,$original)
             $mainSource = Join-Path $testRoot 'zig/main.zig'
             $main = [IO.File]::ReadAllText($mainSource)
-            $anchor = 'const selected = app.tray.menu(app.settings,app.paused,app.power.display,owner);'
+            $anchor = 'const selected = app.tray.menu(app.settings, app.paused, app.power.display, owner);'
             if ($main.Split($anchor,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected menu command boundary' }
             $main = $main.Replace($anchor,'tr.test_selection = @truncate(wp); ' + $anchor)
             [IO.File]::WriteAllText($mainSource,$main)

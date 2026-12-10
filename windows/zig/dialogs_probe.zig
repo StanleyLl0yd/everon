@@ -39,7 +39,9 @@ const LinkItem = extern struct {
     id: [48]u16 = @splat(0),
     url: [2084]u16 = @splat(0),
 };
-comptime { if (@sizeOf(LinkItem) != 4280) @compileError("Unexpected LITEM layout"); }
+comptime {
+    if (@sizeOf(LinkItem) != 4280) @compileError("Unexpected LITEM layout");
+}
 var scenario: Case = .duration_cancel;
 var language: l.Language = .english;
 var stage: u8 = 0;
@@ -86,10 +88,9 @@ fn describe(hwnd: H, _: isize) callconv(.c) i32 {
     var class: [64]u16 = undefined;
     const length = GetClassNameW(hwnd, &class, class.len);
     log("window=0x{x} owner=0x{x} visible={d} enabled={d} class32770={d} expectedWarningTitle={d} IDOK=0x{x} IDCANCEL=0x{x} duration=0x{x}\n", .{
-        @intFromPtr(hwnd), @intFromPtr(GetWindow(hwnd, 4)), IsWindowVisible(hwnd), IsWindowEnabled(hwnd),
-        @intFromBool(length > 0 and std.mem.eql(u16, class[0..@intCast(length)], w("#32770"))),
-        @intFromBool(titleEquals(hwnd, l.get(language, .ErrorInvalidTimerTitle))),
-        @intFromPtr(a.GetDlgItem(hwnd, 1)), @intFromPtr(a.GetDlgItem(hwnd, 2)), @intFromPtr(a.GetDlgItem(hwnd, 1031)),
+        @intFromPtr(hwnd),                                                                      @intFromPtr(GetWindow(hwnd, 4)),                                           IsWindowVisible(hwnd),              IsWindowEnabled(hwnd),
+        @intFromBool(length > 0 and std.mem.eql(u16, class[0..@intCast(length)], w("#32770"))), @intFromBool(titleEquals(hwnd, l.get(language, .ErrorInvalidTimerTitle))), @intFromPtr(a.GetDlgItem(hwnd, 1)), @intFromPtr(a.GetDlgItem(hwnd, 2)),
+        @intFromPtr(a.GetDlgItem(hwnd, 1031)),
     });
     return 1;
 }
@@ -116,7 +117,7 @@ fn checkAbout(hwnd: H) void {
     require(textEquals(hwnd, 1023, l.get(language, .AboutTagline)), 83);
     require(textEquals(hwnd, 1024, w("Stanley Lloyd")), 84);
     require(textEquals(hwnd, 1025, l.get(language, .AboutLicense)), 85);
-    for ([_]i32{1026, 1035}) |id| {
+    for ([_]i32{ 1026, 1035 }) |id| {
         const control = a.GetDlgItem(hwnd, id);
         require(control != null and classEquals(control, w("SysLink")), 86);
         require((a.GetWindowLongPtrW(control, -16) & 0x10000) != 0, 87);
@@ -202,9 +203,9 @@ fn drive() void {
 fn worker(_: ?*anyopaque) callconv(.c) u32 {
     while (stage != 3) {
         const offset: u32 = if (scenario == .about)
-            32 + @as(u32, @intFromEnum(language)) * 4
+            32 + @as(u32, @backingInt(language)) * 4
         else
-            @as(u32, @intFromEnum(scenario)) * 4;
+            @as(u32, @backingInt(scenario)) * 4;
         require(tm.tickNow() < deadline, 100 + offset + @as(u32, stage));
         drive();
         if (stage != 3) Sleep(50);
@@ -244,7 +245,11 @@ pub fn main() u8 {
                 if (accepted or settings.timer.mode != .duration or settings.timer.duration_minutes != 30) return 3;
             },
             .duration_min, .duration_max, .duration_low_invalid, .duration_high_invalid => {
-                const expected: u32 = switch (which) { .duration_min => 5, .duration_max => 1440, else => 47 };
+                const expected: u32 = switch (which) {
+                    .duration_min => 5,
+                    .duration_max => 1440,
+                    else => 47,
+                };
                 if (!accepted or settings.timer.mode != .duration or settings.timer.duration_minutes != expected) return 4;
                 if ((which == .duration_low_invalid or which == .duration_high_invalid) and !observed_warning) return 5;
             },
