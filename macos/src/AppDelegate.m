@@ -126,6 +126,10 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
         alert.icon = NSApp.applicationIconImage;
         alert.messageText = message;
         if (version) {
+            NSString *current = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+            NSNumber *size = offer[@"assets"][@"macos-universal"][@"size"];
+            alert.informativeText = [NSString stringWithFormat:@"%@ → %@\n%llu KiB",
+                current, version, (size.unsignedLongLongValue + 1023ULL) / 1024ULL];
             [alert addButtonWithTitle:[Localization string:@"update_download"]];
             [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
             [alert addButtonWithTitle:[Localization string:@"update_release_page"]];

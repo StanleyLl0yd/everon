@@ -329,8 +329,18 @@ const App = struct {
             .{.id=100,.text=l.get(lang,.UpdateDownload).ptr},
             .{.id=101,.text=l.get(lang,.UpdateReleasePage).ptr},
         };
+        const platform: manifest.Platform = switch (@import("builtin").cpu.arch) {
+            .x86_64 => .windows_x64, .aarch64 => .windows_arm64, else => unreachable,
+        };
+        var detail: a.Text = .{};
+        appendVersion(&detail,current);
+        detail.add(w(" → "));
+        appendVersion(&detail,verified.version);
+        detail.add(w("\n"));
+        detail.number((verified.assets[@intFromEnum(platform)].size+1023)/1024,1);
+        detail.add(w(" KiB"));
         const config: TaskDialog=.{.parent=self.hwnd,.common=8,.title=w("Everon"),
-            .instruction=text.slice().ptr,.button_count=buttons.len,.buttons=&buttons,.default_button=2};
+            .instruction=text.slice().ptr,.content=detail.slice().ptr,.button_count=buttons.len,.buttons=&buttons,.default_button=2};
         var selected: i32=2;
         if (TaskDialogIndirect(&config,&selected,null,null)<0 or self.closing) return;
         if (selected==101) { self.openRelease(verified.version); return; }
