@@ -7,6 +7,11 @@ on:
         description: Expected main commit (required for automated requests)
         required: false
         type: string
+      dry_run:
+        description: Build, sign and verify only; no tag or release
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -81,6 +86,7 @@ jobs:
           "target_sha=$target" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Ensure release is new
+        if: ${{ !inputs.dry_run }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -141,7 +147,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Sign executable
-        if: env.SIGN_RELEASE == 'true'
+        if: ${{ !inputs.dry_run && env.SIGN_RELEASE == 'true' }}
         shell: pwsh
         env:
           WINDOWS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
@@ -238,7 +244,7 @@ jobs:
     permissions:
       contents: read
     env:
-      TAG: ${{ needs.build.outputs.tag }}
+      TAG: ${{ inputs.dry_run && 'v0.0.0' || needs.build.outputs.tag }}
       TARGET_SHA: ${{ needs.build.outputs.target_sha }}
       EXE_SHA256: ${{ needs.build.outputs.exe_sha256 }}
       MACOS_SHA256: ${{ needs.macos.outputs.zip_sha256 }}
@@ -288,7 +294,22 @@ jobs:
             --macos release/macos/Everon-macOS-universal.zip \
             --public-key windows/zig/update_public_key.hex --output release/update
 
+      - name: Verify signed metadata independently without private key
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/sign-update-manifest.py --verify-only --tag "$TAG" --commit "$TARGET_SHA" \
+            --x64 release/build/Release/Everon.exe --arm64 release/arm64/Everon-arm64.exe \
+            --macos release/macos/Everon-macOS-universal.zip \
+            --public-key windows/zig/update_public_key.hex --output release/update
+
+      - name: Discard dry-run metadata
+        if: ${{ always() && inputs.dry_run }}
+        shell: bash
+        run: rm -f -- release/update/everon-update-v1.txt release/update/everon-update-v1.sig
+
       - name: Upload signed metadata only
+        if: ${{ !inputs.dry_run }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: everon-update-metadata
@@ -300,6 +321,7 @@ jobs:
   publish:
     name: Publish release
     needs: [build, macos, arm64, sign-update]
+    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' && github.ref_name == github.event.repository.default_branch }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
