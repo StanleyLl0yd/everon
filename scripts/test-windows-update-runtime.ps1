@@ -179,11 +179,16 @@ function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[s
     New-Item -ItemType File -Path (Join-Path $directory 'fixture-request') | Out-Null
     $timerEnd=Seed-State
     $deny=$null
+    $denyApplied=$false
     try {
         if ($ReadOnlyParent) {
             $deny=[Security.AccessControl.FileSystemAccessRule]::new($identity.User,'CreateDirectories','None','None','Deny')
-            $acl.AddAccessRule($deny)
-            Set-Acl -LiteralPath $directory -AclObject $acl
+            $info=[IO.DirectoryInfo]::new($directory)
+            $access=[Security.AccessControl.AccessControlSections]::Access
+            $dacl=[IO.FileSystemAclExtensions]::GetAccessControl($info,$access)
+            $dacl.AddAccessRule($deny)
+            [IO.FileSystemAclExtensions]::SetAccessControl($info,$dacl)
+            $denyApplied=$true
         }
         $launched=Start-Process -FilePath $original -WorkingDirectory $directory -PassThru
         $launchedPid=$launched.Id
@@ -250,9 +255,10 @@ function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[s
         } finally { [void][EveronUpdateFixtureNative]::CloseHandle($exitHandle) }
         Write-Host "PASS: $name; exact image, native startup, timer/settings and cleanup/recovery"
     } finally {
-        if ($deny) {
-            $acl.RemoveAccessRuleSpecific($deny)
-            Set-Acl -LiteralPath $directory -AclObject $acl
+        if ($denyApplied) {
+            $dacl=[IO.FileSystemAclExtensions]::GetAccessControl($info,$access)
+            $dacl.RemoveAccessRuleSpecific($deny)
+            [IO.FileSystemAclExtensions]::SetAccessControl($info,$dacl)
         }
         Stop-OwnedProcesses $directory
         Remove-Item -LiteralPath $keyPath -Recurse -Force -ErrorAction SilentlyContinue
