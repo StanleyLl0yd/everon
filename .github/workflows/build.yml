@@ -40,6 +40,12 @@ jobs:
         shell: pwsh
         run: ./scripts/install-zig.ps1
 
+      - name: Check Zig formatting
+        shell: pwsh
+        run: |
+          zig fmt --check windows/zig
+          if ($LASTEXITCODE -ne 0) { throw 'Zig formatting check failed' }
+
       - name: Build and test native Zig
         shell: pwsh
         run: ./scripts/build.ps1
