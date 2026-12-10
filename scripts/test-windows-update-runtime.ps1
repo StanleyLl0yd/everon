@@ -70,28 +70,30 @@ if ((Test-Path $keyPath) -or ((Test-Path $runPath) -and 'Everon' -in @((Get-Item
 }
 if ([EveronUpdateFixtureNative]::FindWindowW('EveronMainWindow','Everon') -ne [IntPtr]::Zero) { throw 'Existing Everon window' }
 Write-Host 'Standard-user token verified (TokenElevation=0)'
-$reference=[EveronUpdateFixtureNative]::ReferenceTrayDiagnostic()
-Write-Host "Standard-user Shell preflight: $reference"
-$healthy='^Reference NIM_ADD=True; NIM_SETVERSION=True \(last error -?\d+\); cbSize=976$'
-if ($reference -notmatch $healthy) {
-    if ($AllowDocumentedArm64ShellLimitation -and
-        [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ceq 'Arm64' -and
-        $reference -ceq 'Reference NIM_ADD failed: -2147467259; cbSize=976') {
-        Write-Warning 'Exact approved ARM64 Shell exception reproduced in standard-user session.'
-    } else {
-        if ([EveronUpdateFixtureNative]::GetShellWindow() -eq [IntPtr]::Zero) {
-            Write-Host 'No Shell window; starting Explorer under the same standard user'
-            Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') | Out-Null
-            $deadline=[DateTime]::UtcNow.AddSeconds(25)
-            do {
-                Start-Sleep -Seconds 1
-                $reference=[EveronUpdateFixtureNative]::ReferenceTrayDiagnostic()
-                if ($reference -match $healthy) { break }
-            } while ([DateTime]::UtcNow -lt $deadline)
-            Write-Host "Standard-user Shell after Explorer startup: $reference"
-        }
-        if ($reference -notmatch $healthy) {
-            throw "Standard-user native Shell registration unavailable: $reference"
+function Assert-NativeShell {
+    $reference=[EveronUpdateFixtureNative]::ReferenceTrayDiagnostic()
+    Write-Host "Standard-user Shell preflight: $reference"
+    $healthy='^Reference NIM_ADD=True; NIM_SETVERSION=True \(last error -?\d+\); cbSize=976$'
+    if ($reference -notmatch $healthy) {
+        if ($AllowDocumentedArm64ShellLimitation -and
+            [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ceq 'Arm64' -and
+            $reference -ceq 'Reference NIM_ADD failed: -2147467259; cbSize=976') {
+            Write-Warning 'Exact approved ARM64 Shell exception reproduced in standard-user session.'
+        } else {
+            if ([EveronUpdateFixtureNative]::GetShellWindow() -eq [IntPtr]::Zero) {
+                Write-Host 'No Shell window; starting Explorer under the same standard user'
+                Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') | Out-Null
+                $deadline=[DateTime]::UtcNow.AddSeconds(25)
+                do {
+                    Start-Sleep -Seconds 1
+                    $reference=[EveronUpdateFixtureNative]::ReferenceTrayDiagnostic()
+                    if ($reference -match $healthy) { break }
+                } while ([DateTime]::UtcNow -lt $deadline)
+                Write-Host "Standard-user Shell after Explorer startup: $reference"
+            }
+            if ($reference -notmatch $healthy) {
+                throw "Standard-user native Shell registration unavailable: $reference"
+            }
         }
     }
 }
@@ -124,7 +126,7 @@ function Seed-State {
     New-ItemProperty $keyPath -Name TimerEndUtc -Value $deadline -PropertyType QWord -Force | Out-Null
     $deadline
 }
-function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback) {
+function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[string]$windowClass='EveronMainWindow',[string]$windowTitle='Everon') {
     $directory=Join-Path $runtime $name
     New-Item -ItemType Directory -Path $directory | Out-Null
     $acl=[Security.AccessControl.DirectorySecurity]::new()
@@ -163,7 +165,7 @@ function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback) {
             }
             $active=@(Get-OwnedProcesses $directory)
             $stages=@(Get-ChildItem -LiteralPath $directory -Directory -Force -Filter '.everon-update-*')
-            $window=[EveronUpdateFixtureNative]::FindWindowW('EveronMainWindow','Everon')
+            $window=[EveronUpdateFixtureNative]::FindWindowW($windowClass,$windowTitle)
             $windowPid=[uint32]0
             if ($window -ne [IntPtr]::Zero) { [void][EveronUpdateFixtureNative]::GetWindowThreadProcessId($window,[ref]$windowPid) }
             if ($initialPid -gt 0 -and $active.Count -eq 1 -and $active[0].Id -ne $initialPid -and
@@ -197,6 +199,10 @@ function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback) {
     }
 }
 try {
+    Test-Update 'transaction-success' (Join-Path $root 'transaction-old.exe') (Join-Path $root 'transaction-new.exe') $false 'EveronTransactionFixtureWindow' 'Everon transaction fixture'
+    Test-Update 'transaction-rollback' (Join-Path $root 'transaction-old.exe') (Join-Path $root 'transaction-failed.exe') $true 'EveronTransactionFixtureWindow' 'Everon transaction fixture'
+    Write-Host 'Independent native signed transaction fixture passed; full application acceptance remains mandatory'
+    Assert-NativeShell
     Test-Update 'successful-installation' (Join-Path $root 'old.exe') (Join-Path $root 'new.exe') $false
     Test-Update 'startup-failure-rollback' (Join-Path $root 'old.exe') (Join-Path $root 'failed.exe') $true
     Write-Host 'Native Windows signed update acceptance passed'

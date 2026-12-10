@@ -56,12 +56,12 @@ function Replace-Once([string]$text,[string]$anchor,[string]$replacement) {
     if ($text.Split($anchor,[StringSplitOptions]::None).Count -ne 2) { throw "Unexpected source fixture anchor: $anchor" }
     $text.Replace($anchor,$replacement)
 }
-function Build-Fixture([string]$name) {
+function Build-Fixture([string]$name,[string]$entry='windows/zig/main.zig') {
     $exe=Join-Path $root "$name.exe"
     $target=if ($Architecture -eq 'arm64') {'aarch64-windows.win10'} else {'x86_64-windows.win10'}
     Push-Location $source
     try {
-        & zig build-exe windows/zig/main.zig src/app.rc src/app.manifest -target $target -O ReleaseSafe -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 -lbcrypt -lwinhttp -fstrip --subsystem windows "-femit-bin=$exe" | Out-Host
+        & zig build-exe $entry src/app.rc src/app.manifest -target $target -O ReleaseSafe -lkernel32 -luser32 -ladvapi32 -lshell32 -lgdi32 -lcomctl32 -lbcrypt -lwinhttp -fstrip --subsystem windows "-femit-bin=$exe" | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Fixture compilation failed: $name" }
     } finally { Pop-Location }
     if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $releaseHash) { throw 'Fixture must differ from release' }
@@ -115,13 +115,23 @@ try {
     $oldMain=Replace-Once $oldMain '    var message: Msg = undefined;' ('    if (fixture.run(current,&app.settings) catch |err| { fixture.recordError(err); return 78; }) return 0;'+[char]10+'    var message: Msg = undefined;')
     Write-Text $mainPath $oldMain
     $old=Build-Fixture 'old'
+    $transactionPath=Join-Path $source 'windows/zig/update-transaction.zig'
+    Copy-Item -LiteralPath (Join-Path $repo 'windows/tests/update-transaction.zig') -Destination $transactionPath
+    $transactionSource=[IO.File]::ReadAllText($transactionPath)
+    $transactionOld=Build-Fixture 'transaction-old' 'windows/zig/update-transaction.zig'
     Write-Text $localPath (Replace-Once $local $match.Value ('pub const version = "'+$tag+'";'))
     Write-Text $versionPath (Replace-Once $version "#define VER_PATCH $patch" "#define VER_PATCH $($patch+1)")
     Write-Text $mainPath $main
     $next=Build-Fixture 'new'
+    $transactionNext=Build-Fixture 'transaction-new' 'windows/zig/update-transaction.zig'
     $failedMain=Replace-Once $main '    if (startup == .ready and !install.acknowledgeReady(startup.ready,current)) return 1;' ('    if (startup == .ready) return 79;'+[char]10+'    if (startup == .ready and !install.acknowledgeReady(startup.ready,current)) return 1;')
     Write-Text $mainPath $failedMain
     $failed=Build-Fixture 'failed'
+    $failedTransaction=Replace-Once $transactionSource '    if (startup == .ready and !install.acknowledgeReady(startup.ready,current)) return 1;' ('    if (startup == .ready) return 79;'+[char]10+'    if (startup == .ready and !install.acknowledgeReady(startup.ready,current)) return 1;')
+    Write-Text $transactionPath $failedTransaction
+    $transactionFailed=Build-Fixture 'transaction-failed' 'windows/zig/update-transaction.zig'
+    Write-SignedMetadata 'transaction-success' $transactionNext $tag
+    Write-SignedMetadata 'transaction-rollback' $transactionFailed $tag
     Write-SignedMetadata 'successful-installation' $next $tag
     Write-SignedMetadata 'startup-failure-rollback' $failed $tag
     $workerPath=Join-Path $root 'test-windows-update-runtime.ps1'
