@@ -130,6 +130,7 @@ try {
     $transactionFailed=Build-Fixture 'transaction-failed' 'windows/zig/update-transaction.zig'
     Write-SignedMetadata 'transaction-success' $transactionNext $tag
     Write-SignedMetadata 'transaction-rollback' $transactionFailed $tag
+    Write-SignedMetadata 'unwritable-parent' $transactionNext $tag
     Write-SignedMetadata 'successful-installation' $next $tag
     Write-SignedMetadata 'startup-failure-rollback' $failed $tag
     if ($simulate) {
