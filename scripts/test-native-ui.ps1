@@ -444,22 +444,32 @@ function Assert-Language($process, [IntPtr]$dialog, [int]$index, [string]$label)
 function Test-LanguageAutoStart($process, [IntPtr]$window, [string]$exe) {
     $dialog = Open-OwnedSettings $process $window
     $labels = @('Language:','Язык:','Langue:','Sprache:','Lingua:','Idioma:')
+    $updateLabels = @('Check for updates daily','Проверять обновления раз в сутки','Rechercher les mises à jour chaque jour','Täglich nach Updates suchen','Cerca aggiornamenti ogni giorno','Buscar actualizaciones a diario')
     for ($i=0; $i -lt $labels.Count; $i++) {
         Assert-Language $process $dialog $i $labels[$i]
+        if ([EveronRuntimeProbe]::ReadText($dialog,1036,$process.Id) -cne $updateLabels[$i] -or
+            [EveronRuntimeProbe]::Checked($dialog,1036,$process.Id)) { throw "Incorrect localized update opt-out: $i" }
     }
+    if (-not [EveronRuntimeProbe]::SetChecked($dialog,1036,$process.Id,$true) -or
+        -not [EveronRuntimeProbe]::Checked($dialog,1036,$process.Id)) { throw 'Cannot stage update opt-in' }
     if (-not [EveronRuntimeProbe]::SetChecked($dialog,1004,$process.Id,$true)) { throw 'Cannot stage autostart' }
     Close-OwnedSettings $process $window $dialog $false
     if ((Get-ItemPropertyValue $key -Name Language) -ne 'en' -or
+        (Get-ItemPropertyValue $key -Name AutoUpdateCheck) -ne 0 -or
         ((Test-Path $run) -and 'Everon' -in @((Get-Item $run).GetValueNames()))) {
         throw 'Cancel persisted staged language or autostart'
     }
     $dialog = Open-OwnedSettings $process $window
     if ([EveronRuntimeProbe]::ReadText($dialog,1000,$process.Id) -cne 'Language:' -or
-        [EveronRuntimeProbe]::Checked($dialog,1004,$process.Id)) { throw 'Cancelled language/autostart leaked into live settings' }
+        [EveronRuntimeProbe]::Checked($dialog,1004,$process.Id) -or
+        [EveronRuntimeProbe]::Checked($dialog,1036,$process.Id)) { throw 'Cancelled settings leaked into live settings' }
     Assert-Language $process $dialog 3 'Sprache:'
+    if (-not [EveronRuntimeProbe]::SetChecked($dialog,1036,$process.Id,$true) -or
+        -not [EveronRuntimeProbe]::SetChecked($dialog,1036,$process.Id,$false) -or
+        [EveronRuntimeProbe]::Checked($dialog,1036,$process.Id)) { throw 'Cannot disable automatic updates' }
     if (-not [EveronRuntimeProbe]::SetChecked($dialog,1004,$process.Id,$true)) { throw 'Cannot enable autostart' }
     Close-OwnedSettings $process $window $dialog $true
-    if ((Get-ItemPropertyValue $key -Name Language) -ne 'de') { throw 'Accepted language not persisted' }
+    if ((Get-ItemPropertyValue $key -Name Language) -ne 'de' -or (Get-ItemPropertyValue $key -Name AutoUpdateCheck) -ne 0) { throw 'Accepted language/update opt-out not persisted' }
     $command = Get-ItemPropertyValue $run -Name Everon
     if ($command -ne ('"' + $exe + '"')) { throw 'Autostart command is not the exact quoted executable path' }
     $dialog = Open-OwnedSettings $process $window
@@ -479,7 +489,7 @@ function Test-LanguageAutoStart($process, [IntPtr]$window, [string]$exe) {
     $dialog = Open-OwnedSettings $process $window
     if ([EveronRuntimeProbe]::Checked($dialog,1004,$process.Id)) { throw 'Externally disabled autostart not reflected' }
     Close-OwnedSettings $process $window $dialog $false
-    return [ordered]@{ allSixNativeLabels='PASS'; cancel='PASS'; accept='PASS'; quotedPath='PASS'; disable='PASS'; externalRefresh='PASS' }
+    return [ordered]@{ allSixNativeLabels='PASS'; allSixUpdateOptOutLabels='PASS'; updateOptOut='PASS'; cancel='PASS'; accept='PASS'; quotedPath='PASS'; disable='PASS'; externalRefresh='PASS' }
 }
 
 function Wait-OwnedTray($process, [IntPtr]$window) {

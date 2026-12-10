@@ -20,7 +20,17 @@ for icon in Everon-menu.png Everon-menu-off.png; do
     sips -g pixelWidth -g pixelHeight "$app/Contents/Resources/$icon"
 done
 for lang in en ru fr de it es; do
-    plutil -lint "$app/Contents/Resources/$lang.lproj/Localizable.strings"
+    case "$lang" in
+        en) update_label='Check for updates daily' ;;
+        ru) update_label='Проверять обновления раз в сутки' ;;
+        fr) update_label='Rechercher les mises à jour chaque jour' ;;
+        de) update_label='Täglich nach Updates suchen' ;;
+        it) update_label='Cerca aggiornamenti ogni giorno' ;;
+        es) update_label='Buscar actualizaciones a diario' ;;
+    esac
+    strings="$app/Contents/Resources/$lang.lproj/Localizable.strings"
+    plutil -lint "$strings"
+    [[ "$(plutil -extract settings_auto_update raw -o - "$strings")" == "$update_label" ]]
     diff <(sed -n 's/^"\([^"]*\)".*/\1/p' macos/resources/en.lproj/Localizable.strings | sort) <(sed -n 's/^"\([^"]*\)".*/\1/p' "$app/Contents/Resources/$lang.lproj/Localizable.strings" | sort)
 done
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
