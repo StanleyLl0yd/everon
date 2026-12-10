@@ -122,7 +122,7 @@ try {
     Write-Text $mainPath $main
     $next=Build-Fixture 'new'
     $transactionNext=Build-Fixture 'transaction-new' 'windows/zig/update-transaction.zig'
-    $failedMain=Replace-Once $main '    if (startup == .ready and !install.acknowledgeReady(startup.ready,current)) return 1;' ('    if (startup == .ready) return 79;'+[char]10+'    if (startup == .ready and !install.acknowledgeReady(startup.ready,current)) return 1;')
+    $failedMain=Replace-Once $main '    if (startup == .ready and !install.acknowledgeReady(startup.ready, current)) return 1;' ('    if (startup == .ready) return 79;'+[char]10+'    if (startup == .ready and !install.acknowledgeReady(startup.ready, current)) return 1;')
     Write-Text $mainPath $failedMain
     $failed=Build-Fixture 'failed'
     $failedTransaction=Replace-Once $transactionSource '    if (startup == .ready and !install.acknowledgeReady(startup.ready,current)) return 1;' ('    if (startup == .ready) return 79;'+[char]10+'    if (startup == .ready and !install.acknowledgeReady(startup.ready,current)) return 1;')

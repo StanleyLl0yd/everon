@@ -39,7 +39,9 @@ const LinkItem = extern struct {
     id: [48]u16 = @splat(0),
     url: [2084]u16 = @splat(0),
 };
-comptime { if (@sizeOf(LinkItem) != 4280) @compileError("Unexpected LITEM layout"); }
+comptime {
+    if (@sizeOf(LinkItem) != 4280) @compileError("Unexpected LITEM layout");
+}
 var scenario: Case = .duration_cancel;
 var language: l.Language = .english;
 var stage: u8 = 0;
@@ -86,10 +88,9 @@ fn describe(hwnd: H, _: isize) callconv(.c) i32 {
     var class: [64]u16 = undefined;
     const length = GetClassNameW(hwnd, &class, class.len);
     log("window=0x{x} owner=0x{x} visible={d} enabled={d} class32770={d} expectedWarningTitle={d} IDOK=0x{x} IDCANCEL=0x{x} duration=0x{x}\n", .{
-        @intFromPtr(hwnd), @intFromPtr(GetWindow(hwnd, 4)), IsWindowVisible(hwnd), IsWindowEnabled(hwnd),
-        @intFromBool(length > 0 and std.mem.eql(u16, class[0..@intCast(length)], w("#32770"))),
-        @intFromBool(titleEquals(hwnd, l.get(language, .ErrorInvalidTimerTitle))),
-        @intFromPtr(a.GetDlgItem(hwnd, 1)), @intFromPtr(a.GetDlgItem(hwnd, 2)), @intFromPtr(a.GetDlgItem(hwnd, 1031)),
+        @intFromPtr(hwnd),                                                                      @intFromPtr(GetWindow(hwnd, 4)),                                           IsWindowVisible(hwnd),              IsWindowEnabled(hwnd),
+        @intFromBool(length > 0 and std.mem.eql(u16, class[0..@intCast(length)], w("#32770"))), @intFromBool(titleEquals(hwnd, l.get(language, .ErrorInvalidTimerTitle))), @intFromPtr(a.GetDlgItem(hwnd, 1)), @intFromPtr(a.GetDlgItem(hwnd, 2)),
+        @intFromPtr(a.GetDlgItem(hwnd, a.IDC_QUICK_DURATION_EDIT)),
     });
     return 1;
 }
@@ -103,26 +104,26 @@ fn require(ok: bool, code: u32) void {
     }
 }
 fn command(hwnd: H, id: usize) void {
-    require(PostMessageW(hwnd, 0x111, id, 0) != 0, 80);
+    require(PostMessageW(hwnd, a.WM_COMMAND, id, 0) != 0, 80);
 }
 fn setMinutes(hwnd: H, minutes: u32) void {
-    require(a.SetDlgItemInt(hwnd, 1031, minutes, 0) != 0, 81);
+    require(a.SetDlgItemInt(hwnd, a.IDC_QUICK_DURATION_EDIT, minutes, 0) != 0, 81);
     var valid: i32 = 0;
-    require(a.GetDlgItemInt(hwnd, 1031, &valid, 0) == minutes and valid != 0, 89);
+    require(a.GetDlgItemInt(hwnd, a.IDC_QUICK_DURATION_EDIT, &valid, 0) == minutes and valid != 0, 89);
 }
 fn checkAbout(hwnd: H) void {
     require(titleEquals(hwnd, l.get(language, .AboutTitle)), 79);
-    require(textEquals(hwnd, 1022, l.get(language, .AboutVersion)), 82);
-    require(textEquals(hwnd, 1023, l.get(language, .AboutTagline)), 83);
-    require(textEquals(hwnd, 1024, w("Stanley Lloyd")), 84);
-    require(textEquals(hwnd, 1025, l.get(language, .AboutLicense)), 85);
-    for ([_]i32{1026, 1035}) |id| {
+    require(textEquals(hwnd, a.IDC_ABOUT_VERSION, l.get(language, .AboutVersion)), 82);
+    require(textEquals(hwnd, a.IDC_ABOUT_TAGLINE, l.get(language, .AboutTagline)), 83);
+    require(textEquals(hwnd, a.IDC_ABOUT_AUTHOR, w("Stanley Lloyd")), 84);
+    require(textEquals(hwnd, a.IDC_ABOUT_LICENSE, l.get(language, .AboutLicense)), 85);
+    for ([_]i32{ a.IDC_ABOUT_LINK, a.IDC_ABOUT_PRIVACY }) |id| {
         const control = a.GetDlgItem(hwnd, id);
         require(control != null and classEquals(control, w("SysLink")), 86);
-        require((a.GetWindowLongPtrW(control, -16) & 0x10000) != 0, 87);
+        require((a.GetWindowLongPtrW(control, a.GWL_STYLE) & a.WS_TABSTOP) != 0, 87);
         var item: LinkItem = .{};
-        require(a.SendMessageW(control, 0x703, 0, a.param(&item)) != 0, 70);
-        const expected = if (id == 1026) w("https://stanleyll0yd.github.io/apps/everon/") else w("https://stanleyll0yd.github.io/apps/everon/privacy/");
+        require(a.SendMessageW(control, a.LM_GETITEM, 0, a.param(&item)) != 0, 70);
+        const expected = if (id == a.IDC_ABOUT_LINK) w("https://stanleyll0yd.github.io/apps/everon/") else w("https://stanleyll0yd.github.io/apps/everon/privacy/");
         const end = std.mem.indexOfScalar(u16, &item.url, 0) orelse ExitProcess(71);
         require(std.mem.eql(u16, item.url[0..end], expected) and (item.state & 2) != 0, 72);
     }
@@ -130,15 +131,15 @@ fn checkAbout(hwnd: H) void {
 }
 fn drive() void {
     const control: i32 = switch (scenario) {
-        .about => 1022,
-        .until_cancel, .until_accept => 1033,
-        else => 1031,
+        .about => a.IDC_ABOUT_VERSION,
+        .until_cancel, .until_accept => a.IDC_QUICK_UNTIL_TIME,
+        else => a.IDC_QUICK_DURATION_EDIT,
     };
     if (stage == 0) {
         const hwnd = find(control, null) orelse return;
         primary = hwnd;
         // Repeated initialization must not replace the live dialog state.
-        _ = a.SendMessageW(hwnd, 0x110, 0, 1);
+        _ = a.SendMessageW(hwnd, a.WM_INITDIALOG, 0, 1);
         switch (scenario) {
             .about => {
                 checkAbout(hwnd);
@@ -147,23 +148,23 @@ fn drive() void {
             },
             .until_cancel, .until_accept => {
                 require(titleEquals(hwnd, l.get(language, .QuickUntilTitle)), 73);
-                require(textEquals(hwnd, 1032, l.get(language, .QuickUntilLabel)), 91);
-                const picker = a.GetDlgItem(hwnd, 1033);
+                require(textEquals(hwnd, a.IDC_QUICK_UNTIL_LABEL, l.get(language, .QuickUntilLabel)), 91);
+                const picker = a.GetDlgItem(hwnd, a.IDC_QUICK_UNTIL_TIME);
                 require(classEquals(picker, w("SysDateTimePick32")), 92);
                 var time = tm.localNow();
                 time.hour = 12;
                 time.minute = 34;
                 time.second = 0;
                 time.milliseconds = 0;
-                require(a.SendMessageW(picker, 0x1002, 0, a.param(&time)) != 0, 93);
+                require(a.SendMessageW(picker, a.DTM_SETSYSTEMTIME, 0, a.param(&time)) != 0, 93);
                 stage = 3;
                 command(hwnd, if (scenario == .until_cancel) 2 else 1);
             },
             else => {
                 require(titleEquals(hwnd, l.get(language, .QuickDurationTitle)), 74);
-                require(textEquals(hwnd, 1030, l.get(language, .QuickDurationLabel)), 94);
+                require(textEquals(hwnd, a.IDC_QUICK_DURATION_LABEL, l.get(language, .QuickDurationLabel)), 94);
                 var valid: i32 = 0;
-                require(a.GetDlgItemInt(hwnd, 1031, &valid, 0) == 30 and valid != 0, 95);
+                require(a.GetDlgItemInt(hwnd, a.IDC_QUICK_DURATION_EDIT, &valid, 0) == 30 and valid != 0, 95);
                 const minutes: u32 = switch (scenario) {
                     .duration_min => 5,
                     .duration_max => 1440,
@@ -189,7 +190,7 @@ fn drive() void {
         warning_window = warning;
         observed_warning = true;
         stage = 2;
-        require(PostMessageW(warning, 0x111, @intCast(button_id), @bitCast(@intFromPtr(button))) != 0, 80);
+        require(PostMessageW(warning, a.WM_COMMAND, @intCast(button_id), @bitCast(@intFromPtr(button))) != 0, 80);
     } else if (stage == 2) {
         const hwnd = primary orelse ExitProcess(76);
         require(IsWindow(hwnd) != 0, 76);
@@ -202,9 +203,9 @@ fn drive() void {
 fn worker(_: ?*anyopaque) callconv(.c) u32 {
     while (stage != 3) {
         const offset: u32 = if (scenario == .about)
-            32 + @as(u32, @intFromEnum(language)) * 4
+            32 + @as(u32, @backingInt(language)) * 4
         else
-            @as(u32, @intFromEnum(scenario)) * 4;
+            @as(u32, @backingInt(scenario)) * 4;
         require(tm.tickNow() < deadline, 100 + offset + @as(u32, stage));
         drive();
         if (stage != 3) Sleep(50);
@@ -244,7 +245,11 @@ pub fn main() u8 {
                 if (accepted or settings.timer.mode != .duration or settings.timer.duration_minutes != 30) return 3;
             },
             .duration_min, .duration_max, .duration_low_invalid, .duration_high_invalid => {
-                const expected: u32 = switch (which) { .duration_min => 5, .duration_max => 1440, else => 47 };
+                const expected: u32 = switch (which) {
+                    .duration_min => 5,
+                    .duration_max => 1440,
+                    else => 47,
+                };
                 if (!accepted or settings.timer.mode != .duration or settings.timer.duration_minutes != expected) return 4;
                 if ((which == .duration_low_invalid or which == .duration_high_invalid) and !observed_warning) return 5;
             },
