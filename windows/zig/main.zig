@@ -54,14 +54,11 @@ const key_timer = 1;
 const deadline_timer = 2;
 const refresh_timer = 3;
 const retry_timer = 4;
-const show_message = 0x8002;
-const wm_timer = 0x113;
-const wm_powerbroadcast = 0x218;
+const show_message = a.WM_APP + 2;
 const pbt_apmresume_suspend = 7;
 const pbt_apmpower_status_change = 0xa;
 const pbt_apmresume_automatic = 0x12;
 const pbt_power_setting_change = 0x8013;
-const wm_contextmenu = 0x7b;
 const nin_select = 0x400;
 const nin_keyselect = 0x401;
 
@@ -108,7 +105,7 @@ const App = struct {
     ready: bool = false,
     key_due: u64 = 0,
     fn warn(self: *App, id: l.StringID) void {
-        if (self.tray.added) self.tray.notify(self.settings.language, l.get(self.settings.language, id), true) else _ = a.MessageBoxW(self.hwnd, l.get(self.settings.language, id).ptr, l.get(self.settings.language, .ErrorTitle).ptr, 0x30);
+        if (self.tray.added) self.tray.notify(self.settings.language, l.get(self.settings.language, id), true) else _ = a.MessageBoxW(self.hwnd, l.get(self.settings.language, id).ptr, l.get(self.settings.language, .ErrorTitle).ptr, a.MB_ICONWARNING);
     }
     fn notify(self: *App, id: l.StringID) void {
         self.tray.notify(self.settings.language, l.get(self.settings.language, id), false);
@@ -148,7 +145,7 @@ const App = struct {
         self.hotkey_registered = false;
         const key = self.settings.hotkey;
         if (!key.enabled) return;
-        if (key.valid()) self.hotkey_registered = RegisterHotKey(self.hwnd, 1, key.modifiers | 0x4000, key.vk) != 0;
+        if (key.valid()) self.hotkey_registered = RegisterHotKey(self.hwnd, 1, key.modifiers | a.MOD_NOREPEAT, key.vk) != 0;
         if (!self.hotkey_registered) self.warn(.NotifyHotkeyFailed);
     }
     fn disable(self: *App, expired: bool) void {
@@ -275,25 +272,25 @@ const App = struct {
     }
     fn command(self: *App, id: u32) void {
         switch (id) {
-            40001 => self.toggle(),
-            40002 => self.showSettings(),
-            40003 => {
+            a.IDM_TOGGLE => self.toggle(),
+            a.IDM_SETTINGS => self.showSettings(),
+            a.IDM_ABOUT => {
                 if (self.modal) return;
                 self.modal = true;
                 dialogs.about(self.instance, self.hwnd, self.settings.language);
                 _ = self.finishDialog();
             },
-            40004 => {
+            a.IDM_EXIT => {
                 if (self.modal) {
                     if (dialogs.cancelActive()) self.exit_pending = true else dialogs.activate();
                 } else _ = DestroyWindow(self.hwnd);
             },
-            40005 => self.quick(15, false),
-            40006 => self.quick(30, false),
-            40007 => self.quick(60, false),
-            40008 => self.quick(120, false),
-            40009 => self.quick(null, true),
-            40010 => self.quick(null, false),
+            a.IDM_TIMER_15 => self.quick(15, false),
+            a.IDM_TIMER_30 => self.quick(30, false),
+            a.IDM_TIMER_60 => self.quick(60, false),
+            a.IDM_TIMER_120 => self.quick(120, false),
+            a.IDM_TIMER_UNTIL => self.quick(null, true),
+            a.IDM_TIMER_CUSTOM => self.quick(null, false),
             else => {},
         }
     }
@@ -338,7 +335,7 @@ const App = struct {
 };
 var app: App = .{};
 fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
-    if (msg == 2) {
+    if (msg == a.WM_DESTROY) {
         app.cleanup();
         PostQuitMessage(0);
         return 0;
@@ -353,7 +350,7 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
         tr.message => {
             if (app.expire()) app.apply(true) else app.refresh();
             const event = a.low(@bitCast(lp));
-            if (event == wm_contextmenu) {
+            if (event == a.WM_CONTEXTMENU) {
                 if (!app.menu_open) {
                     const owner = if (app.modal) dialogs.menuOwner() else null;
                     if (app.modal and owner == null) {
@@ -372,28 +369,28 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
             app.showSettings();
             return 0;
         },
-        0x10 => {
-            if (!app.menu_open) app.command(40004);
+        a.WM_CLOSE => {
+            if (!app.menu_open) app.command(a.IDM_EXIT);
             return 0;
         },
-        0x312 => {
+        a.WM_HOTKEY => {
             if (wp == 1 and app.hotkey_registered) app.toggle();
             return 0;
         },
-        wm_timer => {
+        a.WM_TIMER => {
             app.timer(wp);
             return 0;
         },
-        wm_powerbroadcast => {
+        a.WM_POWERBROADCAST => {
             if (powerEventResetsKey(wp)) |reset_key| app.apply(reset_key);
             return 1;
         },
-        0x1e => {
+        a.WM_TIMECHANGE => {
             app.apply(false);
             return 0;
         },
-        0x11 => return 1,
-        0x16 => {
+        a.WM_QUERYENDSESSION => return 1,
+        a.WM_ENDSESSION => {
             if (wp != 0) app.cleanup();
             return 0;
         },
@@ -420,7 +417,7 @@ pub fn main() u8 {
     app.instance = GetModuleHandleW(null);
     if (InitCommonControlsEx(&.{}) == 0) return 1;
     app.taskbar = RegisterWindowMessageW(w("TaskbarCreated"));
-    const app_icon = LoadIconW(app.instance, a.resource(101)) orelse {
+    const app_icon = LoadIconW(app.instance, a.resource(a.IDI_EVERON)) orelse {
         app.warn(.ErrorTrayIcon);
         return 1;
     };

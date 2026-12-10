@@ -986,7 +986,7 @@ try {
             if ($original.Split($declaration,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected Shell boundary' }
             $replacement = 'fn Shell_NotifyIconW(action: u32, data: *Notify) callconv(.c) i32 { return if (data.size == @sizeOf(Notify) and action <= 4) 1 else 0; }'
             $original = $original.Replace($declaration,$replacement)
-            $selection = 'const command = TrackPopupMenu(menu_handle, 0x182, point.x, point.y, 0, owner, null);'
+            $selection = 'const command = TrackPopupMenu(menu_handle, a.TPM_RIGHTBUTTON | a.TPM_NONOTIFY | a.TPM_RETURNCMD, point.x, point.y, 0, owner, null);'
             if ($original.Split($selection,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected popup selection boundary' }
             $original = $original.Replace($selection,'const command = testMenuSelection(menu_handle,test_selection);')
             $original += @'

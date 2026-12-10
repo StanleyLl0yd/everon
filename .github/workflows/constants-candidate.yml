@@ -1,0 +1,48 @@
+name: Disposable constants candidate verification
+on:
+  push:
+    branches:
+      - test/zig-constants-candidate
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned Zig
+        shell: pwsh
+        run: ./scripts/install-zig.ps1
+      - name: Format and check candidate
+        shell: pwsh
+        run: |
+          zig fmt windows/zig
+          if ($LASTEXITCODE -ne 0) { throw 'Formatting failed' }
+          zig fmt --check windows/zig
+          if ($LASTEXITCODE -ne 0) { throw 'Format check failed' }
+          $changed = @(git diff --name-only -- windows/zig)
+          foreach ($path in $changed) {
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path))
+            $base64 = [Convert]::ToBase64String($bytes)
+            Write-Host "FMT_BEGIN $path $($bytes.Length) $((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)"
+            for ($offset=0; $offset -lt $base64.Length; $offset+=2048) {
+              Write-Host ("FMT_DATA "+$base64.Substring($offset,[Math]::Min(2048,$base64.Length-$offset)))
+            }
+            Write-Host "FMT_END $path"
+          }
+      - name: Build and verify native Zig and Microsoft SDK constants
+        shell: pwsh
+        run: ./scripts/build.ps1
+      - name: Verify native PE
+        shell: pwsh
+        run: ./scripts/verify-pe.ps1
+      - name: Test native UI and lifecycle
+        shell: pwsh
+        run: ./scripts/test-native-ui.ps1 -MeasureRuntime
+      - name: Record candidate hash
+        shell: pwsh
+        run: |
+          Write-Host "CONSTANTS_CANDIDATE_SHA256 $((Get-FileHash build/Release/Everon.exe -Algorithm SHA256).Hash)"

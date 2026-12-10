@@ -3,6 +3,8 @@
 #define IDD_ABOUT                       103
 #define IDD_QUICK_DURATION              104
 #define IDD_QUICK_UNTIL                 105
+#define IDI_EVERON_TRAY                 106
+#define IDI_EVERON_TRAY_OFF             107
 #define IDC_STATIC                      -1
 #define IDC_LANGUAGE_LABEL              1000
 #define IDC_PERIOD_EDIT                 1001

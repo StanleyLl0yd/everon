@@ -1,5 +1,108 @@
 const std = @import("std");
 pub const w = std.unicode.utf8ToUtf16LeStringLiteral;
+pub const WM_DESTROY = 0x2;
+pub const WM_CLOSE = 0x10;
+pub const WM_QUERYENDSESSION = 0x11;
+pub const WM_ENDSESSION = 0x16;
+pub const WM_TIMECHANGE = 0x1e;
+pub const WM_NOTIFY = 0x4e;
+pub const WM_CONTEXTMENU = 0x7b;
+pub const WM_SETICON = 0x80;
+pub const WM_INITDIALOG = 0x110;
+pub const WM_COMMAND = 0x111;
+pub const WM_TIMER = 0x113;
+pub const WM_POWERBROADCAST = 0x218;
+pub const WM_HOTKEY = 0x312;
+pub const WM_APP = 0x8000;
+pub const MOD_NOREPEAT = 0x4000;
+pub const TPM_RIGHTBUTTON = 0x2;
+pub const TPM_NONOTIFY = 0x80;
+pub const TPM_RETURNCMD = 0x100;
+pub const MF_STRING = 0x0;
+pub const MF_GRAYED = 0x1;
+pub const MF_CHECKED = 0x8;
+pub const MF_POPUP = 0x10;
+pub const MF_SEPARATOR = 0x800;
+pub const CB_ADDSTRING = 0x143;
+pub const CB_GETCURSEL = 0x147;
+pub const CB_RESETCONTENT = 0x14b;
+pub const CB_SETCURSEL = 0x14e;
+pub const DTM_GETSYSTEMTIME = 0x1001;
+pub const DTM_SETSYSTEMTIME = 0x1002;
+pub const DTM_SETFORMATW = 0x1032;
+pub const CBN_SELCHANGE = 0x1;
+pub const MB_ICONWARNING = 0x30;
+pub const MB_ICONINFORMATION = 0x40;
+pub const IMAGE_ICON = 0x1;
+pub const LR_SHARED = 0x8000;
+pub const SM_CXICON = 0xb;
+pub const SM_CYICON = 0xc;
+pub const SM_CXSMICON = 0x31;
+pub const SM_CYSMICON = 0x32;
+pub const SWP_NOSIZE = 0x1;
+pub const SWP_NOZORDER = 0x4;
+pub const SWP_NOACTIVATE = 0x10;
+pub const MONITOR_DEFAULTTONEAREST = 0x2;
+pub const GWL_STYLE = -16;
+pub const WS_TABSTOP = 0x10000;
+pub const LM_GETITEM = 0x703;
+pub const IDOK = 0x1;
+pub const IDCANCEL = 0x2;
+
+pub const IDI_EVERON = 101;
+pub const IDD_SETTINGS = 102;
+pub const IDD_ABOUT = 103;
+pub const IDD_QUICK_DURATION = 104;
+pub const IDD_QUICK_UNTIL = 105;
+pub const IDI_EVERON_TRAY = 106;
+pub const IDI_EVERON_TRAY_OFF = 107;
+pub const IDC_STATIC = -1;
+pub const IDC_LANGUAGE_LABEL = 1000;
+pub const IDC_PERIOD_EDIT = 1001;
+pub const IDC_KEY_COMBO = 1002;
+pub const IDC_KEEPDISPLAY_CHECK = 1003;
+pub const IDC_AUTOSTART_CHECK = 1004;
+pub const IDC_LANGUAGE_COMBO = 1005;
+pub const IDC_HOTKEY_COMBO = 1007;
+pub const IDC_GENERAL_GROUP = 1008;
+pub const IDC_HOTKEYS_GROUP = 1009;
+pub const IDC_PERIOD_LABEL = 1010;
+pub const IDC_PERIOD_SECONDS_LABEL = 1011;
+pub const IDC_KEYPRESS_LABEL = 1012;
+pub const IDC_HOTKEY_LABEL = 1013;
+pub const IDC_TIMER_GROUP = 1014;
+pub const IDC_TIMER_INDEFINITE = 1015;
+pub const IDC_TIMER_DURATION = 1016;
+pub const IDC_TIMER_DURATION_EDIT = 1017;
+pub const IDC_TIMER_DURATION_LABEL = 1018;
+pub const IDC_TIMER_UNTIL = 1019;
+pub const IDC_TIMER_UNTIL_TIME = 1020;
+pub const IDC_NOTIFY_TOGGLE_CHECK = 1021;
+pub const IDC_ABOUT_VERSION = 1022;
+pub const IDC_ABOUT_TAGLINE = 1023;
+pub const IDC_ABOUT_AUTHOR = 1024;
+pub const IDC_ABOUT_LICENSE = 1025;
+pub const IDC_ABOUT_LINK = 1026;
+pub const IDC_TIMER_UNTIL_HINT = 1027;
+pub const IDC_RESPECT_BATTERY_SAVER = 1028;
+pub const IDC_ALLOW_DISPLAY_BATTERY = 1029;
+pub const IDC_QUICK_DURATION_LABEL = 1030;
+pub const IDC_QUICK_DURATION_EDIT = 1031;
+pub const IDC_QUICK_UNTIL_LABEL = 1032;
+pub const IDC_QUICK_UNTIL_TIME = 1033;
+pub const IDC_QUICK_UNTIL_HINT = 1034;
+pub const IDC_ABOUT_PRIVACY = 1035;
+pub const IDM_TOGGLE = 40001;
+pub const IDM_SETTINGS = 40002;
+pub const IDM_ABOUT = 40003;
+pub const IDM_EXIT = 40004;
+pub const IDM_TIMER_15 = 40005;
+pub const IDM_TIMER_30 = 40006;
+pub const IDM_TIMER_60 = 40007;
+pub const IDM_TIMER_120 = 40008;
+pub const IDM_TIMER_UNTIL = 40009;
+pub const IDM_TIMER_CUSTOM = 40010;
+
 pub const Handle = ?*anyopaque;
 pub const Wide = [*:0]const u16;
 // MAKEINTRESOURCEW encodes a 16-bit ID as a pointer, not a string.
@@ -79,10 +182,10 @@ pub fn center(hwnd: Handle, parent: Handle) void {
     if (GetWindowRect(hwnd, &r) == 0) return;
     var mi: MonitorInfo = undefined;
     mi.size = @sizeOf(MonitorInfo);
-    if (GetMonitorInfoW(MonitorFromWindow(if (parent != null) parent else hwnd, 2), &mi) == 0) return;
+    if (GetMonitorInfoW(MonitorFromWindow(if (parent != null) parent else hwnd, MONITOR_DEFAULTTONEAREST), &mi) == 0) return;
     const x = centerAxis(mi.work.left, mi.work.right, r.right - r.left);
     const y = centerAxis(mi.work.top, mi.work.bottom, r.bottom - r.top);
-    _ = SetWindowPos(hwnd, null, x, y, 0, 0, 0x15);
+    _ = SetWindowPos(hwnd, null, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 test "Win64 ABI and bounded text" {
     try std.testing.expectEqual(@as(usize, 24), @sizeOf(NMHDR));
@@ -106,4 +209,13 @@ test "Win32 integer resources retain odd and even identifiers without alignment 
     for ([_]u16{ 1, 101, 102, 103, 104, 105, 32512, 65535 }) |id| {
         try std.testing.expectEqual(@as(usize, id), @intFromPtr(resource(id)));
     }
+}
+
+comptime {
+    if ((TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD) != 0x182 or
+        (SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != 0x15 or
+        MOD_NOREPEAT != 0x4000 or MF_SEPARATOR != 0x800 or
+        WM_TIMER != 0x113 or WM_POWERBROADCAST != 0x218 or WM_TIMECHANGE != 0x1e or
+        DTM_SETFORMATW != 0x1032 or DTM_SETSYSTEMTIME != 0x1002 or DTM_GETSYSTEMTIME != 0x1001)
+        @compileError("Unexpected Win32 constants");
 }

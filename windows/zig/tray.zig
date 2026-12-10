@@ -37,7 +37,7 @@ extern "user32" fn GetCursorPos(*a.Point) callconv(.c) i32;
 extern "user32" fn SetForegroundWindow(H) callconv(.c) i32;
 extern "user32" fn TrackPopupMenu(H, u32, i32, i32, i32, H, ?*const a.Rect) callconv(.c) i32;
 extern "user32" fn PostMessageW(H, u32, usize, isize) callconv(.c) i32;
-pub const message = 0x8001;
+pub const message = a.WM_APP + 1;
 const nif_message = 0x01;
 const nif_icon = 0x02;
 const nif_tip = 0x04;
@@ -109,11 +109,11 @@ pub const Tray = struct {
     added: bool = false,
     pub fn add(self: *Tray, hwnd: H, instance: H, on: bool) bool {
         self.remove();
-        const width = GetSystemMetrics(49);
-        const height = GetSystemMetrics(50);
+        const width = GetSystemMetrics(a.SM_CXSMICON);
+        const height = GetSystemMetrics(a.SM_CYSMICON);
         // Use the canonical sun raster derivatives without a background tile.
-        self.active = LoadImageW(instance, a.resource(106), 1, width, height, 0);
-        self.inactive = LoadImageW(instance, a.resource(107), 1, width, height, 0);
+        self.active = LoadImageW(instance, a.resource(a.IDI_EVERON_TRAY), a.IMAGE_ICON, width, height, 0);
+        self.inactive = LoadImageW(instance, a.resource(a.IDI_EVERON_TRAY_OFF), a.IMAGE_ICON, width, height, 0);
         if (self.active == null or self.inactive == null) {
             self.remove();
             return false;
@@ -177,7 +177,7 @@ pub const Tray = struct {
         var point: a.Point = .{ .x = 0, .y = 0 };
         if (GetCursorPos(&point) == 0) return 0;
         _ = SetForegroundWindow(owner);
-        const command = TrackPopupMenu(menu_handle, 0x182, point.x, point.y, 0, owner, null);
+        const command = TrackPopupMenu(menu_handle, a.TPM_RIGHTBUTTON | a.TPM_NONOTIFY | a.TPM_RETURNCMD, point.x, point.y, 0, owner, null);
         _ = PostMessageW(owner, 0, 0, 0);
         return if (command > 0) @intCast(command) else 0;
     }
@@ -193,30 +193,30 @@ fn buildMenu(s: cfg.Settings, paused: bool, display: bool, dialog_open: bool) H 
     const menu_handle = CreatePopupMenu() orelse return null;
     const lang = s.language;
     const t = status(s, paused, display);
-    _ = AppendMenuW(menu_handle, 1, 0, t.slice().ptr);
-    _ = AppendMenuW(menu_handle, 0x800, 0, null);
-    _ = AppendMenuW(menu_handle, 0, 40001, l.get(lang, if (s.enabled) .MenuDisable else .MenuEnable).ptr);
+    _ = AppendMenuW(menu_handle, a.MF_GRAYED, 0, t.slice().ptr);
+    _ = AppendMenuW(menu_handle, a.MF_SEPARATOR, 0, null);
+    _ = AppendMenuW(menu_handle, a.MF_STRING, a.IDM_TOGGLE, l.get(lang, if (s.enabled) .MenuDisable else .MenuEnable).ptr);
     if (dialog_open) {
-        _ = AppendMenuW(menu_handle, 0x800, 0, null);
-        _ = AppendMenuW(menu_handle, 0, 40004, l.get(lang, .MenuExit).ptr);
+        _ = AppendMenuW(menu_handle, a.MF_SEPARATOR, 0, null);
+        _ = AppendMenuW(menu_handle, a.MF_STRING, a.IDM_EXIT, l.get(lang, .MenuExit).ptr);
         return menu_handle;
     }
     if (CreatePopupMenu()) |sub| {
         const ids = [_]l.StringID{ .MenuTimer15, .MenuTimer30, .MenuTimer60, .MenuTimer120 };
         for ([_]u32{ 15, 30, 60, 120 }, 0..) |minutes, i| {
             const selected = s.enabled and s.timer.mode == .duration and s.timer.duration_minutes == minutes;
-            _ = AppendMenuW(sub, if (selected) 8 else 0, 40005 + i, l.get(lang, ids[i]).ptr);
+            _ = AppendMenuW(sub, if (selected) a.MF_CHECKED else a.MF_STRING, a.IDM_TIMER_15 + i, l.get(lang, ids[i]).ptr);
         }
-        _ = AppendMenuW(sub, 0x800, 0, null);
-        _ = AppendMenuW(sub, 0, 40010, l.get(lang, .MenuTimerCustom).ptr);
-        _ = AppendMenuW(sub, 0, 40009, l.get(lang, .MenuTimerUntil).ptr);
-        if (AppendMenuW(menu_handle, 0x10, @intFromPtr(sub), l.get(lang, .MenuQuickTimer).ptr) == 0) _ = DestroyMenu(sub);
+        _ = AppendMenuW(sub, a.MF_SEPARATOR, 0, null);
+        _ = AppendMenuW(sub, a.MF_STRING, a.IDM_TIMER_CUSTOM, l.get(lang, .MenuTimerCustom).ptr);
+        _ = AppendMenuW(sub, a.MF_STRING, a.IDM_TIMER_UNTIL, l.get(lang, .MenuTimerUntil).ptr);
+        if (AppendMenuW(menu_handle, a.MF_POPUP, @intFromPtr(sub), l.get(lang, .MenuQuickTimer).ptr) == 0) _ = DestroyMenu(sub);
     }
-    _ = AppendMenuW(menu_handle, 0x800, 0, null);
-    _ = AppendMenuW(menu_handle, 0, 40002, l.get(lang, .MenuSettings).ptr);
-    _ = AppendMenuW(menu_handle, 0, 40003, l.get(lang, .MenuAbout).ptr);
-    _ = AppendMenuW(menu_handle, 0x800, 0, null);
-    _ = AppendMenuW(menu_handle, 0, 40004, l.get(lang, .MenuExit).ptr);
+    _ = AppendMenuW(menu_handle, a.MF_SEPARATOR, 0, null);
+    _ = AppendMenuW(menu_handle, a.MF_STRING, a.IDM_SETTINGS, l.get(lang, .MenuSettings).ptr);
+    _ = AppendMenuW(menu_handle, a.MF_STRING, a.IDM_ABOUT, l.get(lang, .MenuAbout).ptr);
+    _ = AppendMenuW(menu_handle, a.MF_SEPARATOR, 0, null);
+    _ = AppendMenuW(menu_handle, a.MF_STRING, a.IDM_EXIT, l.get(lang, .MenuExit).ptr);
     return menu_handle;
 }
 
