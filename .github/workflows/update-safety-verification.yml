@@ -1,0 +1,153 @@
+name: Disposable update release safety verification
+
+on:
+  push:
+    branches:
+      - test/update-release-safety-verification
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Windows x64 Release
+    runs-on: windows-2025
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Validate PowerShell syntax
+        shell: pwsh
+        run: |
+          foreach ($script in Get-ChildItem scripts -Filter '*.ps1') {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($script.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -ne 0) { $errors | Format-List; throw "PowerShell parse failure: $script" }
+          }
+
+      - name: Install pinned Zig
+        shell: pwsh
+        run: ./scripts/install-zig.ps1
+
+      - name: Build and test native Zig
+        shell: pwsh
+        run: ./scripts/build.ps1
+
+      - name: Verify PE
+        shell: pwsh
+        run: ./scripts/verify-pe.ps1
+
+      - name: Test native UI and lifecycle
+        shell: pwsh
+        run: ./scripts/test-native-ui.ps1 -MeasureRuntime
+
+      - name: Test real signed update and rollback (disposable builds)
+        shell: pwsh
+        run: ./scripts/test-windows-update.ps1
+
+      - name: Generate SHA-256
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash "build/Release/Everon.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  Everon.exe" | Set-Content "build/Release/Everon.exe.sha256" -Encoding ascii
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Everon-x64
+          path: |
+            build/Release/Everon.exe
+            build/Release/Everon.exe.sha256
+            build/Release/LICENSES.txt
+          if-no-files-found: error
+
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Everon-evidence
+          path: build/evidence/
+          if-no-files-found: warn
+
+  macos:
+    name: macOS
+    uses: ./.github/workflows/macos.yml
+    permissions:
+      contents: read
+
+  arm64:
+    name: Windows ARM64
+    uses: ./.github/workflows/windows-arm64.yml
+    permissions:
+      contents: read
+
+  update-protocol:
+    name: Update manifest signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test release signer
+        run: python3 scripts/sign-update-manifest.py --self-test
+
+  dispatch-requested-release:
+    name: Dispatch requested release
+    needs: [build, macos, arm64, update-protocol]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Checkout verified main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Dispatch only a newly requested version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          if git diff --quiet HEAD^ HEAD -- .github/release-request; then
+            echo "No new release request"
+            exit 0
+          else
+            [[ "$?" == 1 ]]
+          fi
+          if [[ ! -f .github/release-request ]]; then
+            echo "Release request removed"
+            exit 0
+          fi
+
+          tag=$(cat .github/release-request)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          major=$(awk '$1 == "#define" && $2 == "VER_MAJOR" {print $3}' src/Version.h)
+          minor=$(awk '$1 == "#define" && $2 == "VER_MINOR" {print $3}' src/Version.h)
+          patch=$(awk '$1 == "#define" && $2 == "VER_PATCH" {print $3}' src/Version.h)
+          [[ "$tag" == "v$major.$minor.$patch" ]] || { echo "Release request does not match source version" >&2; exit 1; }
+
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
+            echo "Release already published; no dispatch"
+            exit 0
+          fi
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+          [[ "$current" == "$GITHUB_SHA" ]] || { echo "Main advanced; refusing stale release request" >&2; exit 1; }
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f expected_sha="$GITHUB_SHA"
