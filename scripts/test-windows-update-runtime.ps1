@@ -21,6 +21,10 @@ public static class EveronUpdateFixtureNative {
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd,uint message,UIntPtr wp,IntPtr lp);
     [DllImport("advapi32.dll",SetLastError=true)] public static extern bool GetTokenInformation(IntPtr token,int info,out uint value,uint length,out uint returned);
     [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
+    [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
+    [DllImport("kernel32.dll", SetLastError=true)] public static extern uint WaitForSingleObject(IntPtr handle,uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetExitCodeProcess(IntPtr handle,out uint code);
+    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
     [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
     private struct NotifyData {
         public uint Size; public IntPtr Window; public uint Id, Flags, Callback; public IntPtr Icon;
@@ -233,8 +237,17 @@ function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[s
             if (!(Test-Path $rejected) -or (Get-FileHash $rejected -Algorithm SHA256).Hash.ToLowerInvariant() -cne $nextHash) { throw 'Rejected image not retained' }
         }
         if ((Test-Path $runPath) -and 'Everon' -in @((Get-Item $runPath).GetValueNames())) { throw 'Unexpected autostart' }
-        if (![EveronUpdateFixtureNative]::PostMessageW($window,0x10,[UIntPtr]::Zero,[IntPtr]::Zero)) { throw 'Cannot gracefully close fixture app' }
-        if (!$active[0].WaitForExit(10000) -or $active[0].ExitCode -ne 0) { throw 'Relaunched app did not quit normally' }
+        $exitHandle=[EveronUpdateFixtureNative]::OpenProcess(0x101000,$false,[uint32]$active[0].Id)
+        if ($exitHandle -eq [IntPtr]::Zero) { throw 'Cannot open relaunched process for exit verification' }
+        try {
+            if (![EveronUpdateFixtureNative]::PostMessageW($window,0x10,[UIntPtr]::Zero,[IntPtr]::Zero)) { throw 'Cannot gracefully close fixture app' }
+            $wait=[EveronUpdateFixtureNative]::WaitForSingleObject($exitHandle,10000)
+            if ($wait -ne 0) { throw "Relaunched app did not exit: wait result $wait" }
+            $exitCode=[uint32]0
+            if (![EveronUpdateFixtureNative]::GetExitCodeProcess($exitHandle,[ref]$exitCode)) { throw 'Cannot read relaunched process exit code' }
+            if ($exitCode -ne 0) { throw "Relaunched app exited with code $exitCode" }
+            Write-Host "Verified native graceful exit: $exitCode"
+        } finally { [void][EveronUpdateFixtureNative]::CloseHandle($exitHandle) }
         Write-Host "PASS: $name; exact image, native startup, timer/settings and cleanup/recovery"
     } finally {
         if ($deny) {
