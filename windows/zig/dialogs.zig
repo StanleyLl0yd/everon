@@ -30,15 +30,21 @@ fn title(hwnd: H, lang: Lang, sid: S) void {
 fn check(hwnd: H, id: i32, yes: bool) void {
     _ = a.CheckDlgButton(hwnd, id, @intFromBool(yes));
 }
-fn checked(hwnd: H, id: i32) bool { return a.IsDlgButtonChecked(hwnd, id) == 1; }
+fn checked(hwnd: H, id: i32) bool {
+    return a.IsDlgButtonChecked(hwnd, id) == 1;
+}
 fn enabled(hwnd: H, id: i32, yes: bool) void {
     _ = a.EnableWindow(a.GetDlgItem(hwnd, id), @intFromBool(yes));
 }
 fn combo(hwnd: H, id: i32, msg: u32, wp: usize, lp: isize) isize {
     return a.SendMessageW(a.GetDlgItem(hwnd, id), msg, wp, lp);
 }
-fn add(hwnd: H, id: i32, str: [:0]const u16) void { _ = combo(hwnd, id, 0x143, 0, a.param(str.ptr)); }
-fn select(hwnd: H, id: i32, index: usize) void { _ = combo(hwnd, id, 0x14e, index, 0); }
+fn add(hwnd: H, id: i32, str: [:0]const u16) void {
+    _ = combo(hwnd, id, 0x143, 0, a.param(str.ptr));
+}
+fn select(hwnd: H, id: i32, index: usize) void {
+    _ = combo(hwnd, id, 0x14e, index, 0);
+}
 fn selection(hwnd: H, id: i32) usize {
     const n = combo(hwnd, id, 0x147, 0, 0);
     return if (n < 0) 0 else @intCast(n);
@@ -68,7 +74,7 @@ fn hint(hwnd: H, state: *State) void {
 }
 fn controls(hwnd: H, state: *State) void {
     const key_on = selection(hwnd, 1002) != 0;
-    for ([_]i32{1001, 1010, 1011}) |id| enabled(hwnd, id, key_on);
+    for ([_]i32{ 1001, 1010, 1011 }) |id| enabled(hwnd, id, key_on);
     enabled(hwnd, 1029, checked(hwnd, 1003));
     const duration = checked(hwnd, 1016);
     enabled(hwnd, 1017, duration);
@@ -82,17 +88,18 @@ fn localizeSettings(hwnd: H, state: *State, key_index: usize, hotkey_index: usiz
     const lang = state.settings.language;
     title(hwnd, lang, .SettingsTitle);
     const labels = [_]struct { i32, S }{
-        .{1000,.SettingsLanguage}, .{1008,.SettingsGeneral}, .{1009,.SettingsHotkeys},
-        .{1010,.SettingsPeriod}, .{1011,.SettingsPeriodSeconds}, .{1012,.SettingsKeyPress},
-        .{1003,.SettingsKeepDisplay}, .{1028,.SettingsRespectBatterySaver}, .{1029,.SettingsAllowDisplayOnBattery},
-        .{1021,.SettingsNotifyOnToggle}, .{1004,.SettingsAutoStart}, .{1013,.SettingsHotkeyLabel},
-        .{1014,.SettingsTimer}, .{1015,.SettingsTimerIndefinite}, .{1016,.SettingsTimerDuration},
-        .{1018,.SettingsTimerMinutes}, .{1019,.SettingsTimerUntilTime}, .{1,.ButtonOK}, .{2,.ButtonCancel},
+        .{ 1000, .SettingsLanguage },       .{ 1008, .SettingsGeneral },             .{ 1009, .SettingsHotkeys },
+        .{ 1010, .SettingsPeriod },         .{ 1011, .SettingsPeriodSeconds },       .{ 1012, .SettingsKeyPress },
+        .{ 1003, .SettingsKeepDisplay },    .{ 1028, .SettingsRespectBatterySaver }, .{ 1029, .SettingsAllowDisplayOnBattery },
+        .{ 1021, .SettingsNotifyOnToggle }, .{ 1004, .SettingsAutoStart },           .{ 1013, .SettingsHotkeyLabel },
+        .{ 1014, .SettingsTimer },          .{ 1015, .SettingsTimerIndefinite },     .{ 1016, .SettingsTimerDuration },
+        .{ 1018, .SettingsTimerMinutes },   .{ 1019, .SettingsTimerUntilTime },      .{ 1, .ButtonOK },
+        .{ 2, .ButtonCancel },
     };
     for (labels) |item| tx(hwnd, item[0], lang, item[1]);
     _ = combo(hwnd, 1002, 0x14b, 0, 0);
     add(hwnd, 1002, l.get(lang, .SettingsKeyPressOff));
-    for ([_][:0]const u16{w("F15"),w("F16"),w("F17")}) |v| add(hwnd, 1002, v);
+    for ([_][:0]const u16{ w("F15"), w("F16"), w("F17") }) |v| add(hwnd, 1002, v);
     select(hwnd, 1002, key_index);
     _ = combo(hwnd, 1007, 0x14b, 0, 0);
     for (keys, 0..) |key, i| add(hwnd, 1007, if (i == 0) l.get(lang, .SettingsHotkeyNone) else key.label);
@@ -102,7 +109,7 @@ fn localizeSettings(hwnd: H, state: *State, key_index: usize, hotkey_index: usiz
 fn initSettings(hwnd: H, state: *State) void {
     const s = &state.settings;
     for (std.enums.values(Lang)) |lang| add(hwnd, 1005, l.name(lang));
-    select(hwnd, 1005, @intFromEnum(s.language));
+    select(hwnd, 1005, @backingInt(s.language));
     _ = a.SetDlgItemInt(hwnd, 1001, s.period_sec, 0);
     check(hwnd, 1003, s.keep_display);
     check(hwnd, 1028, s.respect_battery_saver);
@@ -110,14 +117,21 @@ fn initSettings(hwnd: H, state: *State) void {
     check(hwnd, 1021, s.notify_toggle);
     check(hwnd, 1004, s.auto_start);
     _ = a.SetDlgItemInt(hwnd, 1017, s.timer.duration_minutes, 0);
-    const radio: i32 = switch (s.timer.mode) { .duration => 1016, .until_time => 1019, else => 1015 };
+    const radio: i32 = switch (s.timer.mode) {
+        .duration => 1016,
+        .until_time => 1019,
+        else => 1015,
+    };
     _ = a.CheckRadioButton(hwnd, 1015, 1019, radio);
     const time = if (s.timer.until_time.year == 0) tm.localNow() else s.timer.until_time;
     setTime(hwnd, 1020, &time);
     const key_index: usize = if (s.virtual_key >= 0x7e and s.virtual_key <= 0x80) s.virtual_key - 0x7d else 0;
     var hotkey_index: usize = 0;
     if (s.hotkey.enabled) for (keys, 0..) |key, i| {
-        if (key.mods == s.hotkey.modifiers and key.vk == s.hotkey.vk) { hotkey_index = i; break; }
+        if (key.mods == s.hotkey.modifiers and key.vk == s.hotkey.vk) {
+            hotkey_index = i;
+            break;
+        }
     };
     localizeSettings(hwnd, state, key_index, hotkey_index);
 }
@@ -183,10 +197,10 @@ extern "user32" fn LoadImageW(H, a.ResourceName, u32, i32, i32, u32) callconv(.c
 extern "user32" fn GetSystemMetrics(i32) callconv(.c) i32;
 fn init(hwnd: H, state: *State) void {
     const module = GetModuleHandleW(null);
-    for ([_]usize{0,1}) |kind| {
+    for ([_]usize{ 0, 1 }) |kind| {
         const small = kind == 0;
-        const icon = LoadImageW(module,a.resource(101),1,GetSystemMetrics(if (small) 49 else 11),GetSystemMetrics(if (small) 50 else 12),0x8000);
-        if (icon != null) _ = a.SendMessageW(hwnd,0x80,kind,@bitCast(@intFromPtr(icon)));
+        const icon = LoadImageW(module, a.resource(101), 1, GetSystemMetrics(if (small) 49 else 11), GetSystemMetrics(if (small) 50 else 12), 0x8000);
+        if (icon != null) _ = a.SendMessageW(hwnd, 0x80, kind, @bitCast(@intFromPtr(icon)));
     }
     const lang = state.settings.language;
     switch (state.kind) {
@@ -266,7 +280,7 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
                 if (index < 6) {
                     const k = selection(hwnd, 1002);
                     const h = selection(hwnd, 1007);
-                    state.settings.language = @enumFromInt(index);
+                    state.settings.language = @fromBackingInt(@intCast(index));
                     localizeSettings(hwnd, state, k, h);
                 }
                 return 1;
@@ -306,10 +320,14 @@ pub fn about(instance: H, parent: H, lang: Lang) void {
     var state = State{ .settings = .{ .language = lang }, .parent = parent, .kind = .about };
     if (runDialog(instance, 103, &state) == -1) {
         var t: a.Text = .{};
-        for ([_]S{.AboutVersion,.AboutTagline,.AboutLicense,.AboutWebsite,.AboutPrivacy}) |id| {
-            t.add(l.get(lang, id)); t.add(w("\n"));
+        for ([_]S{ .AboutVersion, .AboutTagline, .AboutLicense, .AboutWebsite, .AboutPrivacy }) |id| {
+            t.add(l.get(lang, id));
+            t.add(w("\n"));
         }
-        t.add(w("Stanley Lloyd\n")); t.add(website); t.add(w("\n")); t.add(privacy);
+        t.add(w("Stanley Lloyd\n"));
+        t.add(website);
+        t.add(w("\n"));
+        t.add(privacy);
         _ = a.MessageBoxW(parent, t.slice().ptr, l.get(lang, .AboutTitle).ptr, 0x40);
     }
 }

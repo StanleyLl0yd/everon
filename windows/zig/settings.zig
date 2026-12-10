@@ -122,7 +122,7 @@ pub const Settings = struct {
             if (self.hotkey.enabled and !self.hotkey.valid()) self.hotkey = .{};
         }
 
-        if (read(u32, key, w("TimerMode"), rrf_dword)) |value| self.timer.mode = @enumFromInt(value);
+        if (read(u32, key, w("TimerMode"), rrf_dword)) |value| self.timer.mode = @fromBackingInt(@intCast(value));
         if (read(u32, key, w("TimerDuration"), rrf_dword)) |value| self.timer.duration_minutes = value;
         if (read(timers.SystemTime, key, w("TimerUntilTime"), rrf_binary)) |value| self.timer.until_time = value;
         if (read(u64, key, w("TimerEndUtc"), rrf_qword)) |value| self.timer.end_utc = value;
@@ -147,7 +147,7 @@ pub const Settings = struct {
         ok = writeString(key, w("Language"), loc.code(self.language)) and ok;
         var hotkey_buffer: [64]u16 = undefined;
         ok = writeString(key, w("Hotkey"), self.hotkey.formatRegistry(&hotkey_buffer)) and ok;
-        ok = write(key, w("TimerMode"), reg_dword, @intFromEnum(self.timer.mode)) and ok;
+        ok = write(key, w("TimerMode"), reg_dword, @backingInt(self.timer.mode)) and ok;
         ok = write(key, w("TimerDuration"), reg_dword, self.timer.duration_minutes) and ok;
         ok = write(key, w("TimerUntilTime"), reg_binary, self.timer.until_time) and ok;
         const end: u64 = if (self.enabled and self.timer.mode != .indefinite) self.timer.end_utc else 0;
@@ -332,7 +332,7 @@ test "settings round trip and corrupted data" {
         try std.testing.expectEqual(@as(i32, 0), RegDeleteValueW(key, w("TimerEndUtc")));
     }
     loaded = Settings.load(test_path.ptr);
-    try std.testing.expectEqual(@as(u64,0), loaded.timer.end_utc);
+    try std.testing.expectEqual(@as(u64, 0), loaded.timer.end_utc);
     try std.testing.expect(loaded.timer.expired());
 
     {
