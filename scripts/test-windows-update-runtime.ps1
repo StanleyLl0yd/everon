@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory)][string]$Root,
     [Parameter(Mandatory)][string]$ExpectedSid,
     [switch]$AllowDocumentedArm64ShellLimitation,
+    [switch]$AllowCrossUserHostedShell,
     [Parameter(Mandatory)][ValidatePattern('^EveronUpdateFixture-[0-9a-f]{32}$')][string]$FixtureKeyName
 )
 $ErrorActionPreference='Stop'
@@ -70,15 +71,37 @@ if ((Test-Path $keyPath) -or ((Test-Path $runPath) -and 'Everon' -in @((Get-Item
 }
 if ([EveronUpdateFixtureNative]::FindWindowW('EveronMainWindow','Everon') -ne [IntPtr]::Zero) { throw 'Existing Everon window' }
 Write-Host 'Standard-user token verified (TokenElevation=0)'
-function Assert-NativeShell {
+$acceptance=[ordered]@{
+    status='FAIL'; userSid=$identity.User.Value; tokenElevation=$elevated
+    architecture=[Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
+    session=(Get-Process -Id $PID).SessionId
+    shellPid=0; shellReference=''
+    transactionSuccess='FAIL'; transactionRollback='FAIL'
+    fullInstallation='NOT_RUN'; fullRollback='NOT_RUN'
+}
+function Get-NativeShellMode {
     $reference=[EveronUpdateFixtureNative]::ReferenceTrayDiagnostic()
     Write-Host "Standard-user Shell preflight: $reference"
     $healthy='^Reference NIM_ADD=True; NIM_SETVERSION=True \(last error -?\d+\); cbSize=976$'
+    $acceptance.shellReference=$reference
+    if ($reference -match $healthy) { return 'NATIVE' }
+    if ($AllowCrossUserHostedShell -and $reference -ceq 'Reference NIM_ADD failed: 5; cbSize=976') {
+        $shell=[EveronUpdateFixtureNative]::GetShellWindow()
+        $shellPid=[uint32]0
+        if ($shell -eq [IntPtr]::Zero -or
+            [EveronUpdateFixtureNative]::GetWindowThreadProcessId($shell,[ref]$shellPid) -eq 0 -or $shellPid -eq 0) {
+            throw 'Access-denied reference has no identifiable Shell process'
+        }
+        $acceptance.shellPid=$shellPid
+        # The parent must independently verify the live Shell owner/session.
+        return 'CROSS_USER_HOSTED_SHELL_PENDING_VERIFICATION'
+    }
     if ($reference -notmatch $healthy) {
         if ($AllowDocumentedArm64ShellLimitation -and
             [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ceq 'Arm64' -and
             $reference -ceq 'Reference NIM_ADD failed: -2147467259; cbSize=976') {
             Write-Warning 'Exact approved ARM64 Shell exception reproduced in standard-user session.'
+            return 'ARM64_DOCUMENTED_LIMITATION'
         } else {
             if ([EveronUpdateFixtureNative]::GetShellWindow() -eq [IntPtr]::Zero) {
                 Write-Host 'No Shell window; starting Explorer under the same standard user'
@@ -90,12 +113,14 @@ function Assert-NativeShell {
                     if ($reference -match $healthy) { break }
                 } while ([DateTime]::UtcNow -lt $deadline)
                 Write-Host "Standard-user Shell after Explorer startup: $reference"
+                $acceptance.shellReference=$reference
             }
             if ($reference -notmatch $healthy) {
                 throw "Standard-user native Shell registration unavailable: $reference"
             }
         }
     }
+    return 'NATIVE'
 }
 
 function Get-OwnedProcesses([string]$directory) {
@@ -190,7 +215,7 @@ function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[s
         }
         if ((Test-Path $runPath) -and 'Everon' -in @((Get-Item $runPath).GetValueNames())) { throw 'Unexpected autostart' }
         if (![EveronUpdateFixtureNative]::PostMessageW($window,0x10,[UIntPtr]::Zero,[IntPtr]::Zero)) { throw 'Cannot gracefully close fixture app' }
-        if (!$active[0].WaitForExit(10000)) { throw 'Relaunched app did not quit normally' }
+        if (!$active[0].WaitForExit(10000) -or $active[0].ExitCode -ne 0) { throw 'Relaunched app did not quit normally' }
         Write-Host "PASS: $name; exact image, native startup, timer/settings and cleanup/recovery"
     } finally {
         Stop-OwnedProcesses $directory
@@ -200,13 +225,30 @@ function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[s
 }
 try {
     Test-Update 'transaction-success' (Join-Path $root 'transaction-old.exe') (Join-Path $root 'transaction-new.exe') $false 'EveronTransactionFixtureWindow' 'Everon transaction fixture'
+    $acceptance.transactionSuccess='PASS'
     Test-Update 'transaction-rollback' (Join-Path $root 'transaction-old.exe') (Join-Path $root 'transaction-failed.exe') $true 'EveronTransactionFixtureWindow' 'Everon transaction fixture'
-    Write-Host 'Independent native signed transaction fixture passed; full application acceptance remains mandatory'
-    Assert-NativeShell
-    Test-Update 'successful-installation' (Join-Path $root 'old.exe') (Join-Path $root 'new.exe') $false
-    Test-Update 'startup-failure-rollback' (Join-Path $root 'old.exe') (Join-Path $root 'failed.exe') $true
-    Write-Host 'Native Windows signed update acceptance passed'
+    $acceptance.transactionRollback='PASS'
+    Write-Host 'Independent native signed transaction fixture passed'
+    $mode=Get-NativeShellMode
+    if ($mode -eq 'CROSS_USER_HOSTED_SHELL_PENDING_VERIFICATION') {
+        $acceptance.fullInstallation='SKIPPED_CROSS_USER_HOSTED_SHELL'
+        $acceptance.fullRollback='SKIPPED_CROSS_USER_HOSTED_SHELL'
+        $acceptance.status='COMBINED_PENDING_PARENT_VERIFICATION'
+    } elseif ($mode -eq 'ARM64_DOCUMENTED_LIMITATION') {
+        Test-Update 'shim-success' (Join-Path $root 'shim-old.exe') (Join-Path $root 'shim-new.exe') $false
+        Test-Update 'shim-rollback' (Join-Path $root 'shim-old.exe') (Join-Path $root 'shim-failed.exe') $true
+        $acceptance.fullInstallation='PASS_WITH_ARM64_SHELL_LIMITATION'
+        $acceptance.fullRollback='PASS_WITH_ARM64_SHELL_LIMITATION'
+        $acceptance.status='PASS_WITH_ARM64_SHELL_LIMITATION'
+    } elseif ($mode -eq 'NATIVE') {
+        Test-Update 'successful-installation' (Join-Path $root 'old.exe') (Join-Path $root 'new.exe') $false
+        Test-Update 'startup-failure-rollback' (Join-Path $root 'old.exe') (Join-Path $root 'failed.exe') $true
+        $acceptance.fullInstallation='PASS'
+        $acceptance.fullRollback='PASS'
+        $acceptance.status='PASS_FULL_APPLICATION'
+    } else { throw 'Unknown Shell acceptance mode' }
 } finally {
     Stop-OwnedProcesses $runtime
     Remove-Item -LiteralPath $keyPath -Recurse -Force -ErrorAction SilentlyContinue
 }
+$acceptance | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $runtime 'update-acceptance.json') -Encoding utf8

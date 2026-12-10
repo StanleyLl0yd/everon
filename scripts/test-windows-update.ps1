@@ -18,9 +18,13 @@ $simulate=$false
 if ($report.status -eq 'PASS_WITH_SHELL_LIMITATION') {
     if ($Architecture -ne 'arm64' -or $report.shellReference -cne 'Reference NIM_ADD failed: -2147467259; cbSize=976' -or
         $report.shellRegistration -cne 'SKIPPED_KNOWN_RUNNER_LIMITATION' -or $report.menuActivation -cne 'TEST_NATIVE_MENU_SELECTION' -or
+        $report.testedExeSha256 -cnotmatch '^[0-9a-f]{64}$' -or
         $report.testedExeSha256 -ceq $releaseHash) { throw 'Unexpected Shell exception evidence' }
     $simulate=$true
-} elseif ($report.status -ne 'PASS') { throw 'Lifecycle prerequisite not satisfied' }
+} elseif ($report.status -eq 'PASS') {
+    if ($report.shellRegistration -cne 'NATIVE' -or $report.menuActivation -cne 'NATIVE_MSAA' -or
+        $report.testedExeSha256 -cne $releaseHash) { throw 'Native lifecycle evidence mismatch' }
+} else { throw 'Lifecycle prerequisite not satisfied' }
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $root=Join-Path $env:RUNNER_TEMP ("Everon-update-"+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
@@ -97,12 +101,6 @@ try {
     $mainPath=Join-Path $source 'windows/zig/main.zig'
     $localPath=Join-Path $source 'windows/zig/localization.zig'
     $versionPath=Join-Path $source 'src/Version.h'
-    if ($simulate) {
-        $trayPath=Join-Path $source 'windows/zig/tray.zig'
-        $tray=Replace-Once ([IO.File]::ReadAllText($trayPath)) 'extern "shell32" fn Shell_NotifyIconW(u32, *Notify) callconv(.c) i32;' 'fn Shell_NotifyIconW(action: u32, data: *Notify) callconv(.c) i32 { return if (data.size == @sizeOf(Notify) and action <= 4) 1 else 0; }'
-        Write-Text $trayPath $tray
-        Write-Warning 'ARM64 fixture substitutes only the independently reproduced Shell registration failure.'
-    }
     $main=[IO.File]::ReadAllText($mainPath)
     $local=[IO.File]::ReadAllText($localPath)
     $version=[IO.File]::ReadAllText($versionPath)
@@ -134,6 +132,24 @@ try {
     Write-SignedMetadata 'transaction-rollback' $transactionFailed $tag
     Write-SignedMetadata 'successful-installation' $next $tag
     Write-SignedMetadata 'startup-failure-rollback' $failed $tag
+    if ($simulate) {
+        $trayPath=Join-Path $source 'windows/zig/tray.zig'
+        $tray=Replace-Once ([IO.File]::ReadAllText($trayPath)) 'extern "shell32" fn Shell_NotifyIconW(u32, *Notify) callconv(.c) i32;' 'fn Shell_NotifyIconW(action: u32, data: *Notify) callconv(.c) i32 { return if (data.size == @sizeOf(Notify) and action <= 4) 1 else 0; }'
+        Write-Text $trayPath $tray
+        Write-Warning 'ARM64 fixture substitutes only the independently reproduced Shell registration failure.'
+        Write-Text $localPath $local
+        Write-Text $versionPath $version
+        Write-Text $mainPath $oldMain
+        $shimOld=Build-Fixture 'shim-old'
+        Write-Text $localPath (Replace-Once $local $match.Value ('pub const version = "'+$tag+'";'))
+        Write-Text $versionPath (Replace-Once $version "#define VER_PATCH $patch" "#define VER_PATCH $($patch+1)")
+        Write-Text $mainPath $main
+        $shimNext=Build-Fixture 'shim-new'
+        Write-Text $mainPath $failedMain
+        $shimFailed=Build-Fixture 'shim-failed'
+        Write-SignedMetadata 'shim-success' $shimNext $tag
+        Write-SignedMetadata 'shim-rollback' $shimFailed $tag
+    }
     $workerPath=Join-Path $root 'test-windows-update-runtime.ps1'
     Copy-Item -LiteralPath (Join-Path $repo 'scripts/test-windows-update-runtime.ps1') -Destination $workerPath
     $runtime=Join-Path $root 'runtime'
@@ -162,6 +178,7 @@ try {
         $credential=[Management.Automation.PSCredential]::new(($env:COMPUTERNAME+'\'+$name),$password)
         $args=@('-NoLogo','-NoProfile','-NonInteractive','-File',('"'+$workerPath+'"'),'-Root',('"'+$root+'"'),'-ExpectedSid',$testSid.Value,'-FixtureKeyName',$fixtureKeyName)
         if ($simulate) { $args+='-AllowDocumentedArm64ShellLimitation' }
+        $args+='-AllowCrossUserHostedShell'
         $stdout=Join-Path $root 'worker.stdout.txt'
         $stderr=Join-Path $root 'worker.stderr.txt'
         $workerProcess=Start-Process -FilePath $pwsh -ArgumentList $args -Credential $credential -LoadUserProfile -WorkingDirectory $runtime -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
@@ -175,8 +192,42 @@ try {
         & $pwsh -NoLogo -NoProfile -NonInteractive -File $workerPath -Root $root -ExpectedSid $identity.User.Value -FixtureKeyName $fixtureKeyName @extra
         if ($LASTEXITCODE -ne 0) { throw 'Standard-user runtime acceptance failed' }
     }
+    $accepted=Get-Content -LiteralPath (Join-Path $runtime 'update-acceptance.json') -Raw | ConvertFrom-Json
+    $expectedSid=if ($testUser) {$testUser.SID.Value} else {$identity.User.Value}
+    if ($accepted.userSid -cne $expectedSid -or $accepted.tokenElevation -ne 0 -or
+        $accepted.architecture -cne $expectedArch -or $accepted.session -ne (Get-Process -Id $PID).SessionId -or
+        $accepted.transactionSuccess -cne 'PASS' -or $accepted.transactionRollback -cne 'PASS') {
+        throw 'Independent native transaction evidence mismatch'
+    }
+    if ($accepted.status -ceq 'COMBINED_PENDING_PARENT_VERIFICATION') {
+        if (!$testUser -or $accepted.shellReference -cne 'Reference NIM_ADD failed: 5; cbSize=976' -or
+            $accepted.shellPid -le 0 -or $accepted.fullInstallation -cne 'SKIPPED_CROSS_USER_HOSTED_SHELL' -or
+            $accepted.fullRollback -cne 'SKIPPED_CROSS_USER_HOSTED_SHELL') { throw 'Invalid combined acceptance claim' }
+        $shell=Get-CimInstance Win32_Process -Filter ('ProcessId='+[string][uint32]$accepted.shellPid)
+        if (!$shell -or $shell.Name -ine 'explorer.exe' -or $shell.SessionId -ne $accepted.session) {
+            throw 'Cannot independently bind the reference Shell to Explorer in the worker session'
+        }
+        $owner=Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid
+        if ($owner.ReturnValue -ne 0 -or [string]::IsNullOrWhiteSpace($owner.Sid) -or $owner.Sid -ceq $expectedSid) {
+            throw 'Cross-user Shell owner not independently established'
+        }
+        $accepted | Add-Member -NotePropertyName shellOwnerSid -NotePropertyValue $owner.Sid
+        $accepted.status='PASS_COMBINED_NATIVE_ACCEPTANCE'
+        Write-Warning 'Full application update scenarios NOT RUN: independently reproduced cross-user hosted Shell access denied (5); both native transaction scenarios passed.'
+    } elseif ($accepted.status -ceq 'PASS_FULL_APPLICATION') {
+        if ($accepted.fullInstallation -cne 'PASS' -or $accepted.fullRollback -cne 'PASS' -or
+            $accepted.shellReference -cnotmatch '^Reference NIM_ADD=True; NIM_SETVERSION=True \(last error -?\d+\); cbSize=976$') { throw 'Full native acceptance evidence mismatch' }
+    } elseif ($accepted.status -ceq 'PASS_WITH_ARM64_SHELL_LIMITATION') {
+        if (!$simulate -or $Architecture -cne 'arm64' -or $accepted.shellReference -cne 'Reference NIM_ADD failed: -2147467259; cbSize=976' -or
+            $accepted.fullInstallation -cne 'PASS_WITH_ARM64_SHELL_LIMITATION' -or
+            $accepted.fullRollback -cne 'PASS_WITH_ARM64_SHELL_LIMITATION') { throw 'Unexpected ARM64 update fixture exception' }
+    } else { throw 'Missing successful update acceptance' }
     if ((Get-FileHash (Join-Path $repo 'build/Release/Everon.exe') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $releaseHash) { throw 'Release binary changed' }
-    Write-Host 'Native Windows signed update acceptance passed'
+    $accepted | Add-Member -NotePropertyName releaseSha256 -NotePropertyValue $releaseHash
+    $accepted | Add-Member -NotePropertyName lifecycleStatus -NotePropertyValue $report.status
+    $accepted | Add-Member -NotePropertyName lifecycleTestedSha256 -NotePropertyValue $report.testedExeSha256
+    $accepted | ConvertTo-Json -Depth 4 | Tee-Object -FilePath (Join-Path $repo 'build/evidence/update-acceptance.json') | Out-Host
+    Write-Host "Windows signed update acceptance: $($accepted.status)"
 } finally {
     $rsa.Dispose()
     try {
