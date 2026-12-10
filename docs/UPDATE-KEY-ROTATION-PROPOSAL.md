@@ -1,6 +1,6 @@
-# Update key rotation proposal — owner decision required
+# Update key rotation proposal — deferred
 
-Status: proposal only. No change to production trust anchors, wire protocol, signing environment or release workflow authorization until explicitly approved.
+Status: deferred by owner decision on 2026-12-10. Retain the single RSA-3072 key for 3.3.0; this is a future design option, not an implementation task or release blocker. No change to production trust anchors, wire protocol, signing environment or release workflow authorization. Preserve independent encrypted offline backups and the required owner-run production signing dry-run.
 
 ## Availability and compromise are different
 
@@ -20,4 +20,4 @@ A second embedded RSA-3072 public key enables recovery if the primary private ke
 
 Native Windows x64/ARM64 and macOS tests: primary-only signature accepted, reserve-only signature accepted, unrelated key rejected, malformed/duplicate pins rejected, altered signature/manifest/payload rejected, downgrade and same-version rejection unchanged. Test release signer and verify-only with both keys, wrong private key, exact artifact hash and source identity. Keep temporary keys isolated, prove production binaries never receive them. Test transition from a single-key client using primary and from dual-key clients using either. Never publish or invoke production signing during development.
 
-Owner decision: approve this availability-oriented two-key proposal, request a stronger compromise-recovery protocol, or defer. No implementation authorized by this proposal.
+Owner decision: defer this proposal. Reopen only on demonstrated need and explicit owner approval. No implementation authorized.
