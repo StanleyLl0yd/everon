@@ -9,7 +9,7 @@ All notable changes to Everon are documented in this file.
 
 ## 3.3.0
 
-- Check for stable updates on Windows x64, Windows ARM64 and macOS Universal 2. Daily checks are enabled by default and can be disabled in Settings; manual checks remain available.
+- Check for stable updates on Windows x64, Windows ARM64 and macOS Universal 2. Daily checks are enabled by default and contact `api.github.com` over HTTPS once per 24 hours while the app is open. Disable automatic checks in Settings; manual checks remain available. GitHub receives ordinary connection information; no settings, account identifier or telemetry are sent by Everon.
 - Review the current and available versions, download size and official release notes. Downloads and installations require explicit confirmation; downloads can be cancelled.
 - Authenticate update metadata with the embedded publisher key and verify the exact platform payload before installation. No administrator privileges, resident updater service, additional runtime or account required.
 - Replace the application at its existing path, preserve preferences, timer deadlines and startup settings, and retain a recoverable backup for startup-failure rollback. Unsafe or unwritable installations fall back to the official release page.
