@@ -140,6 +140,27 @@ def self_test():
         signature = sign_and_verify(message, key, modulus)
         assert len(signature) == 384
         verify_signature(message, signature, modulus)
+        metadata = root / "metadata"
+        metadata.mkdir()
+        (metadata / "everon-update-v1.txt").write_bytes(message)
+        (metadata / "everon-update-v1.sig").write_bytes(signature)
+        verify_release_metadata(metadata, manifest_bytes("v3.3.1", "a" * 40, paths), modulus)
+        paths[0].write_bytes(b"Z" * 20)
+        try:
+            verify_release_metadata(metadata, manifest_bytes("v3.3.1", "a" * 40, paths), modulus)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Changed publication payload accepted")
+        paths[0].write_bytes(b"A" * 20)
+        (metadata / "everon-update-v1.sig").write_bytes(bytes([signature[0] ^ 1]) + signature[1:])
+        try:
+            verify_release_metadata(metadata, message, modulus)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Changed publication signature accepted")
+        (metadata / "everon-update-v1.sig").write_bytes(signature)
         try:
             verify_signature(message + b'X', signature, modulus)
         except RuntimeError:
