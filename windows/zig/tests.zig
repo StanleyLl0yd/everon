@@ -7,4 +7,8 @@ test {
     _ = @import("win32.zig");
     _ = @import("tray.zig");
     _ = @import("main.zig");
+    _ = @import("update_manifest.zig");
+    _ = @import("update_check.zig");
+    _ = @import("update_schedule.zig");
+    _ = @import("update_stage.zig");
 }

@@ -7,6 +7,15 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## 3.3.0
+
+- Check for stable updates on Windows x64, Windows ARM64 and macOS Universal 2. Daily checks are enabled by default and can be disabled in Settings; manual checks remain available.
+- Review the current and available versions, download size and official release notes. Downloads and installations require explicit confirmation; downloads can be cancelled.
+- Authenticate update metadata with the embedded publisher key and verify the exact platform payload before installation. No administrator privileges, resident updater service, additional runtime or account required.
+- Replace the application at its existing path, preserve preferences, timer deadlines and startup settings, and retain a recoverable backup for startup-failure rollback. Unsafe or unwritable installations fall back to the official release page.
+- Install this first self-update-capable version manually from the official release. Subsequent eligible stable releases carry a signed update manifest. The macOS package remains ad-hoc signed, not notarized.
+- Windows CI uses Combined Native Acceptance: existing native application checks plus actual signed installation and rollback under a standard user. The independently reproduced cross-user hosted Shell access-denied condition may skip only the additional full application update scenarios; that integrated interactive experience is not verified when skipped. The previous ARM64 hosted Shell limitation remains separately scoped. macOS full signed application replacement and rollback remain required.
+
 ## 3.2.0
 
 - Add native Windows ARM64 release executable and SHA-256 alongside Windows x64 and macOS Universal 2.

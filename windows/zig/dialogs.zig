@@ -85,7 +85,7 @@ fn localizeSettings(hwnd: H, state: *State, key_index: usize, hotkey_index: usiz
         .{1000,.SettingsLanguage}, .{1008,.SettingsGeneral}, .{1009,.SettingsHotkeys},
         .{1010,.SettingsPeriod}, .{1011,.SettingsPeriodSeconds}, .{1012,.SettingsKeyPress},
         .{1003,.SettingsKeepDisplay}, .{1028,.SettingsRespectBatterySaver}, .{1029,.SettingsAllowDisplayOnBattery},
-        .{1021,.SettingsNotifyOnToggle}, .{1004,.SettingsAutoStart}, .{1013,.SettingsHotkeyLabel},
+        .{1021,.SettingsNotifyOnToggle}, .{1036,.SettingsAutoUpdate}, .{1004,.SettingsAutoStart}, .{1013,.SettingsHotkeyLabel},
         .{1014,.SettingsTimer}, .{1015,.SettingsTimerIndefinite}, .{1016,.SettingsTimerDuration},
         .{1018,.SettingsTimerMinutes}, .{1019,.SettingsTimerUntilTime}, .{1,.ButtonOK}, .{2,.ButtonCancel},
     };
@@ -108,6 +108,7 @@ fn initSettings(hwnd: H, state: *State) void {
     check(hwnd, 1028, s.respect_battery_saver);
     check(hwnd, 1029, s.allow_display_on_battery);
     check(hwnd, 1021, s.notify_toggle);
+    check(hwnd, 1036, s.auto_update);
     check(hwnd, 1004, s.auto_start);
     _ = a.SetDlgItemInt(hwnd, 1017, s.timer.duration_minutes, 0);
     const radio: i32 = switch (s.timer.mode) { .duration => 1016, .until_time => 1019, else => 1015 };
@@ -158,6 +159,7 @@ fn accept(hwnd: H, state: *State) bool {
     s.respect_battery_saver = checked(hwnd, 1028);
     s.allow_display_on_battery = checked(hwnd, 1029);
     s.notify_toggle = checked(hwnd, 1021);
+    s.auto_update = checked(hwnd, 1036);
     s.auto_start = checked(hwnd, 1004);
     const index = selection(hwnd, 1007);
     if (index < keys.len) {

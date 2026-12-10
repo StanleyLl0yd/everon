@@ -6,6 +6,10 @@ const tm = @import("timer.zig");
 const p = @import("power.zig");
 const tr = @import("tray.zig");
 const dialogs = @import("dialogs.zig");
+const update = @import("update_check.zig");
+const manifest = @import("update_manifest.zig");
+const schedule = @import("update_schedule.zig");
+const install = @import("update_stage.zig");
 const H = a.Handle;
 const w = a.w;
 const class = w("EveronMainWindow");
@@ -28,6 +32,8 @@ extern "kernel32" fn CreateMutexW(?*anyopaque,i32,a.Wide) callconv(.c) H;
 extern "kernel32" fn GetLastError() callconv(.c) u32;
 extern "kernel32" fn CloseHandle(H) callconv(.c) i32;
 extern "kernel32" fn Sleep(u32) callconv(.c) void;
+extern "kernel32" fn CreateThread(?*anyopaque,usize,*const fn (?*anyopaque) callconv(.c) u32,?*anyopaque,u32,?*u32) callconv(.c) H;
+extern "kernel32" fn WaitForSingleObject(H,u32) callconv(.c) u32;
 extern "shell32" fn SetCurrentProcessExplicitAppUserModelID(a.Wide) callconv(.c) i32;
 extern "comctl32" fn InitCommonControlsEx(*const Controls) callconv(.c) i32;
 extern "user32" fn RegisterClassW(*const WndClass) callconv(.c) u16;
@@ -54,6 +60,9 @@ const key_timer = 1;
 const deadline_timer = 2;
 const refresh_timer = 3;
 const retry_timer = 4;
+const update_timer = 5;
+const update_finish_timer = 6;
+const update_done = 0x8003;
 const show_message = 0x8002;
 const wm_timer = 0x113;
 const wm_powerbroadcast = 0x218;
@@ -88,6 +97,114 @@ const key_errors = blk: {
     w("Falló el envío periódico de la tecla. Everon seguirá evitando la suspensión sin pulsaciones simuladas."),
     };
 };
+const UpdateResult = union(enum) { failure, current, available: update.Offer };
+var update_result: UpdateResult = .failure;
+fn updateWorker(hwnd: ?*anyopaque) callconv(.c) u32 {
+    const current = manifest.parseVersion(l.version) catch unreachable;
+    update_result = if (update.fetchVerified(current)) |found|
+        if (found) |available| .{ .available = available } else .current
+        else |_| .failure;
+    _ = PostMessageW(hwnd,update_done,0,0);
+    return 0;
+}
+fn versionCode(version: manifest.Version) u64 {
+    return (@as(u64,version[0]) << 32) | (@as(u64,version[1]) << 16) | version[2];
+}
+fn appendVersion(text: *a.Text, version: manifest.Version) void {
+    for (version,0..) |part,i| {
+        if (i != 0) text.add(w("."));
+        text.number(part,1);
+    }
+}
+// commctrl.h declares these two structures with one-byte packing.
+const TaskDialogCallback = *const fn(H,u32,usize,isize,isize) callconv(.c) i32;
+const TaskDialogButton = extern struct { id: i32 align(1), text: a.Wide align(1) };
+const TaskDialog = extern struct {
+    size: u32 align(1) = @sizeOf(TaskDialog), parent: H align(1), instance: H align(1) = null,
+    flags: u32 align(1) = 0, common: u32 align(1) = 0,
+    title: ?a.Wide align(1) = null, icon: H align(1) = null, instruction: ?a.Wide align(1) = null, content: ?a.Wide align(1) = null,
+    button_count: u32 align(1) = 0, buttons: ?[*]const TaskDialogButton align(1) = null, default_button: i32 align(1) = 0,
+    radio_count: u32 align(1) = 0, radios: ?[*]const TaskDialogButton align(1) = null, default_radio: i32 align(1) = 0,
+    verification: ?a.Wide align(1) = null, expanded: ?a.Wide align(1) = null, expanded_control: ?a.Wide align(1) = null, collapsed_control: ?a.Wide align(1) = null,
+    footer_icon: H align(1) = null, footer: ?a.Wide align(1) = null,
+    callback: ?TaskDialogCallback align(1) = null,
+    data: isize align(1) = 0, width: u32 align(1) = 0,
+};
+extern "comctl32" fn TaskDialogIndirect(*const TaskDialog,?*i32,?*i32,?*i32) callconv(.c) i32;
+const Work = struct {
+    offer: update.Offer,
+    stage: ?install.Stage = null,
+    cancelled: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    phase: enum { download, authorize } = .download,
+    thread: H = null,
+    authorized: bool = false,
+    completed_click: bool = false,
+    fn run(raw: ?*anyopaque) callconv(.c) u32 {
+        const self: *Work = @ptrCast(@alignCast(raw orelse return 1));
+        const current = manifest.parseVersion(l.version) catch unreachable;
+        switch (self.phase) {
+            .download => {
+                const payload = update.fetchPayload(&self.offer,current,&self.cancelled) catch return 1;
+                defer payload.deinit();
+                if (self.cancelled.load(.acquire)) return 1;
+                self.stage = install.prepare(&self.offer,current,payload.bytes()) catch return 1;
+            },
+            .authorize => {
+                install.startHelper(&self.stage.?,current) catch return 1;
+                self.authorized=true;
+            },
+        }
+        return 0;
+    }
+    fn callback(hwnd: H,notice: u32,wp: usize,lp: isize,data: isize) callconv(.c) i32 {
+        _ = lp;
+        const self: *Work = @ptrFromInt(@as(usize,@bitCast(data)));
+        switch (notice) {
+            0 => { _ = a.SendMessageW(hwnd,0x0400+107,1,50); },
+            2 => {
+                if (!self.completed_click and self.phase==.download and wp==2)
+                    self.cancelled.store(true,.release);
+                if (WaitForSingleObject(self.thread,0)==0) return 0;
+                if (self.phase==.download and wp==2)
+                    _ = a.SendMessageW(hwnd,0x0400+111,2,0);
+                return 1;
+            },
+            4 => if (WaitForSingleObject(self.thread,0)==0) {
+                self.completed_click=true;
+                const button: usize=if (self.phase==.download) 2 else 1;
+                _ = a.SendMessageW(hwnd,0x0400+111,button,1);
+                _ = a.SendMessageW(hwnd,0x0400+102,button,0);
+            },
+            else => {},
+        }
+        return 0;
+    }
+    fn execute(self: *Work,hwnd: H,lang: l.Language) bool {
+        self.completed_click=false;
+        self.thread = CreateThread(null,0,run,self,0,null) orelse return false;
+        defer { _ = CloseHandle(self.thread); self.thread=null; }
+        // Native modal progress keeps the app's message pump alive. Cancellation
+        // is accepted only before the helper receives installation authorization.
+        const config: TaskDialog = .{
+            .parent=hwnd,.flags=0x1000|0x0800|0x0400,
+            .common=if (self.phase==.download) 8 else 1,
+            .title=w("Everon"),
+            .instruction=l.get(lang,if (self.phase==.download) .UpdateDownloading else .UpdatePreparing).ptr,
+            .callback=callback,.data=@bitCast(@intFromPtr(self)),
+        };
+        if (TaskDialogIndirect(&config,null,null,null)<0) {
+            if (self.phase==.download) self.cancelled.store(true,.release);
+            // Do not return while the worker still references stack storage.
+            _ = WaitForSingleObject(self.thread,0xffffffff);
+        }
+        return WaitForSingleObject(self.thread,0xffffffff)==0;
+    }
+    fn dispose(self: *Work) void {
+        if (self.stage) |*stage| {
+            if (!self.authorized) stage.discard();
+        }
+    }
+};
 const App = struct {
     instance: H = null,
     hwnd: H = null,
@@ -107,6 +224,155 @@ const App = struct {
     closing: bool = false,
     ready: bool = false,
     key_due: u64 = 0,
+    update_schedule: schedule.Schedule = .{},
+    update_history: cfg.UpdateHistory = .{},
+    update_thread: H = null,
+    installing: bool = false,
+    fn armUpdateCheck(self: *App) void {
+        self.cancel(update_timer);
+        if (!self.settings.auto_update or self.update_schedule.running or self.closing or self.installing) return;
+        _ = self.set(update_timer,@intCast(@max(1,self.update_schedule.remaining(tm.tickNow()))));
+    }
+    fn restoreUpdates(self: *App) void {
+        self.update_history = cfg.UpdateHistory.load(cfg.path);
+        const now = tm.utcNow()/10000;
+        self.update_schedule.restore(self.update_history.last_attempt_ms,now,tm.tickNow());
+        if (self.update_history.last_attempt_ms > now) {
+            self.update_history.last_attempt_ms = now;
+            _ = self.update_history.save(cfg.path);
+        }
+        self.armUpdateCheck();
+    }
+    fn updateClockChanged(self: *App) void {
+        if (self.update_history.last_attempt_ms != 0) {
+            self.update_history.last_attempt_ms = self.update_schedule.reconciledAttempt(tm.utcNow()/10000,tm.tickNow());
+            _ = self.update_history.save(cfg.path);
+        }
+        self.armUpdateCheck();
+    }
+    fn startUpdateCheck(self: *App, manual: bool) void {
+        if (self.installing) return;
+        if (!self.update_schedule.start(self.settings.auto_update,manual,tm.tickNow())) {
+            if (manual and self.update_schedule.running) self.notify(.UpdateChecking);
+            self.armUpdateCheck();
+            return;
+        }
+        self.cancel(update_timer);
+        self.update_history.last_attempt_ms = tm.utcNow()/10000;
+        _ = self.update_history.save(cfg.path);
+        update_result = .failure;
+        self.update_thread = CreateThread(null,0,updateWorker,self.hwnd,0,null);
+        if (self.update_thread == null) {
+            self.finishUpdateCheck();
+        } else if (manual) self.notify(.UpdateChecking);
+    }
+    fn finishUpdateCheck(self: *App) void {
+        if (!self.update_schedule.running) return;
+        self.cancel(update_finish_timer);
+        if (self.update_thread != null) {
+            const state = WaitForSingleObject(self.update_thread,0);
+            if (state != 0) {
+                // A completion message can arrive just before the worker returns.
+                _ = self.set(update_finish_timer,50);
+                return;
+            }
+            _ = CloseHandle(self.update_thread);
+            self.update_thread = null;
+        }
+        const manual = self.update_schedule.complete(tm.tickNow());
+        self.update_history.last_attempt_ms = tm.utcNow()/10000;
+        const result = update_result;
+        var text: a.Text = .{};
+        var offer: ?update.Offer = null;
+        switch (result) {
+            .failure => if (manual) { text.add(l.get(self.settings.language,.UpdateFailed)); },
+            .current => if (manual) { text.add(l.get(self.settings.language,.UpdateCurrent)); },
+            .available => |signed_offer| {
+                const available = signed_offer.authenticate(manifest.parseVersion(l.version) catch unreachable) catch {
+                    self.armUpdateCheck();
+                    if (manual) self.notify(.UpdateFailed);
+                    return;
+                };
+                const code = versionCode(available.version);
+                if (manual or (self.settings.auto_update and code > self.update_history.last_notified)) {
+                    text.add(l.get(self.settings.language,.UpdateAvailable));
+                    appendVersion(&text,available.version);
+                    offer = signed_offer;
+                    self.update_history.last_notified = @max(code,self.update_history.last_notified);
+                }
+            },
+        }
+        _ = self.update_history.save(cfg.path);
+        self.armUpdateCheck();
+        if (text.len == 0 or self.closing) return;
+        if (!manual or self.modal or self.menu_open) {
+            self.tray.notify(self.settings.language,text.slice(),false);
+            return;
+        }
+        self.modal = true;
+        if (offer) |signed_offer| {
+            self.reviewUpdate(&text,signed_offer);
+            _ = self.finishDialog();
+        } else {
+            _ = a.MessageBoxW(self.hwnd,text.slice().ptr,w("Everon"),0x40);
+            _ = self.finishDialog();
+        }
+    }
+    fn reviewUpdate(self: *App,text: *const a.Text,offer: update.Offer) void {
+        const current=manifest.parseVersion(l.version) catch unreachable;
+        const verified=offer.authenticate(current) catch return;
+        const lang=self.settings.language;
+        self.installing=true;
+        self.cancel(update_timer);
+        defer { self.installing=false; if (!self.closing) self.armUpdateCheck(); }
+        const buttons=[_]TaskDialogButton{
+            .{.id=100,.text=l.get(lang,.UpdateDownload).ptr},
+            .{.id=101,.text=l.get(lang,.UpdateReleasePage).ptr},
+        };
+        const platform: manifest.Platform = switch (@import("builtin").cpu.arch) {
+            .x86_64 => .windows_x64, .aarch64 => .windows_arm64, else => unreachable,
+        };
+        var detail: a.Text = .{};
+        appendVersion(&detail,current);
+        detail.add(w(" → "));
+        appendVersion(&detail,verified.version);
+        detail.add(w("\n"));
+        detail.number((verified.assets[@intFromEnum(platform)].size+1023)/1024,1);
+        detail.add(w(" KiB"));
+        const config: TaskDialog=.{.parent=self.hwnd,.common=8,.title=w("Everon"),
+            .instruction=text.slice().ptr,.content=detail.slice().ptr,.button_count=buttons.len,.buttons=&buttons,.default_button=2};
+        var selected: i32=2;
+        if (TaskDialogIndirect(&config,&selected,null,null)<0 or self.closing) return;
+        if (selected==101) { self.openRelease(verified.version); return; }
+        if (selected!=100) return;
+        var work: Work=.{.offer=offer};
+        defer work.dispose();
+        if (!work.execute(self.hwnd,lang) or work.stage==null or work.cancelled.load(.acquire)) {
+            if (!work.cancelled.load(.acquire) and !self.closing) self.updateFallback(verified.version);
+            return;
+        }
+        if (self.closing or self.exit_pending) return;
+        const answer=a.MessageBoxW(self.hwnd,l.get(lang,.UpdateInstallConfirm).ptr,w("Everon"),0x124);
+        if (answer!=6 or self.closing or self.exit_pending) return;
+        // Persist the live state before handing off, without resetting its timer.
+        if (!self.settings.save(cfg.path)) { self.updateFallback(verified.version); return; }
+        work.phase=.authorize;
+        if (!work.execute(self.hwnd,lang) or !work.authorized) {
+            if (!self.closing) self.updateFallback(verified.version);
+            return;
+        }
+        if (!self.closing) _ = DestroyWindow(self.hwnd);
+    }
+    fn openRelease(self: *App,version: manifest.Version) void {
+        var url: a.Text=.{};
+        url.add(w("https://github.com/StanleyLl0yd/everon/releases/tag/v"));
+        appendVersion(&url,version);
+        _ = a.ShellExecuteW(self.hwnd,w("open"),url.slice().ptr,null,null,1);
+    }
+    fn updateFallback(self: *App,version: manifest.Version) void {
+        if (a.MessageBoxW(self.hwnd,l.get(self.settings.language,.UpdateInstallFailed).ptr,w("Everon"),0x134)==6)
+            self.openRelease(version);
+    }
     fn warn(self: *App, id: l.StringID) void {
         if (self.tray.added) self.tray.notify(self.settings.language,l.get(self.settings.language,id),true)
         else _ = a.MessageBoxW(self.hwnd,l.get(self.settings.language,id).ptr,l.get(self.settings.language,.ErrorTitle).ptr,0x30);
@@ -259,6 +525,7 @@ const App = struct {
             return;
         }
         self.settings = staged;
+        self.armUpdateCheck();
         self.key_failed = false;
         self.registerHotkey();
         self.apply(true);
@@ -284,10 +551,13 @@ const App = struct {
             40008 => self.quick(120,false),
             40009 => self.quick(null,true),
             40010 => self.quick(null,false),
+            40011 => self.startUpdateCheck(true),
             else => {},
         }
     }
     fn timer(self: *App, id: usize) void {
+        if (id == update_timer) { self.cancel(id); self.startUpdateCheck(false); return; }
+        if (id == update_finish_timer) { self.finishUpdateCheck(); return; }
         if (self.expire()) { self.apply(true); return; }
         switch (id) {
             key_timer => {
@@ -315,7 +585,8 @@ const App = struct {
     fn cleanup(self: *App) void {
         self.closing = true;
         self.ready = false;
-        for ([_]usize{key_timer,deadline_timer,refresh_timer,retry_timer}) |id| self.cancel(id);
+        for ([_]usize{key_timer,deadline_timer,refresh_timer,retry_timer,update_timer,update_finish_timer}) |id| self.cancel(id);
+        if (self.update_thread != null) { _ = CloseHandle(self.update_thread); self.update_thread = null; }
         if (self.hotkey_registered) _ = UnregisterHotKey(self.hwnd,1);
         if (self.ac != null) _ = UnregisterPowerSettingNotification(self.ac);
         if (self.saver != null) _ = UnregisterPowerSettingNotification(self.saver);
@@ -353,20 +624,32 @@ fn proc(hwnd: H,msg: u32,wp: usize,lp: isize) callconv(.c) isize {
             return 0;
         },
         show_message => { app.showSettings(); return 0; },
+        update_done => { app.finishUpdateCheck(); return 0; },
         0x10 => { if (!app.menu_open) app.command(40004); return 0; },
         0x312 => { if (wp == 1 and app.hotkey_registered) app.toggle(); return 0; },
         wm_timer => { app.timer(wp); return 0; },
         wm_powerbroadcast => {
-            if (powerEventResetsKey(wp)) |reset_key| app.apply(reset_key);
+            if (powerEventResetsKey(wp)) |reset_key| {
+                app.apply(reset_key);
+                if (reset_key) app.armUpdateCheck();
+            }
             return 1;
         },
-        0x1e => { app.apply(false); return 0; },
+        0x1e => { app.apply(false); app.updateClockChanged(); return 0; },
         0x11 => return 1,
         0x16 => { if (wp != 0) app.cleanup(); return 0; },
         else => return DefWindowProcW(hwnd,msg,wp,lp),
     }
 }
 pub fn main() u8 {
+    const current = manifest.parseVersion(l.version) catch unreachable;
+    const startup = install.startup();
+    switch (startup) {
+        .invalid => return 1,
+        .helper => |handles| return if (install.runHelper(handles,current)) 0 else 1,
+        .ready => |handles| if (!install.validateReady(handles,current)) return 1,
+        .normal => if (!install.waitForUpdateGate()) return 1,
+    }
     _ = SetCurrentProcessExplicitAppUserModelID(w("Everon"));
     const mutex = CreateMutexW(null,1,w("Local\\Everon_SingleInstance_Mutex")) orelse return 1;
     const already = GetLastError()==183;
@@ -407,6 +690,8 @@ pub fn main() u8 {
     app.ready = true;
     app.registerHotkey();
     app.apply(true);
+    app.restoreUpdates();
+    if (startup == .ready and !install.acknowledgeReady(startup.ready,current)) return 1;
     var message: Msg = undefined;
     while (true) {
         const result = GetMessageW(&message,null,0,0);
@@ -432,4 +717,11 @@ test "power status notifications preserve key cadence unless resuming" {
     try std.testing.expectEqual(@as(?bool, true), powerEventResetsKey(pbt_apmresume_suspend));
     try std.testing.expectEqual(@as(?bool, true), powerEventResetsKey(pbt_apmresume_automatic));
     try std.testing.expectEqual(@as(?bool, null), powerEventResetsKey(0));
+}
+
+test "native task dialog ABI is packed exactly as Windows SDK" {
+    try std.testing.expectEqual(@as(usize,12),@sizeOf(TaskDialogButton));
+    try std.testing.expectEqual(@as(usize,160),@sizeOf(TaskDialog));
+    try std.testing.expectEqual(@as(usize,4),@offsetOf(TaskDialog,"parent"));
+    try std.testing.expectEqual(@as(usize,140),@offsetOf(TaskDialog,"callback"));
 }

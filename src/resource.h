@@ -39,6 +39,8 @@
 #define IDC_QUICK_UNTIL_TIME            1033
 #define IDC_QUICK_UNTIL_HINT            1034
 #define IDC_ABOUT_PRIVACY                1035
+#define IDC_AUTOUPDATE_CHECK            1036
+#define IDM_CHECK_UPDATES               40011
 #define IDM_TOGGLE                      40001
 #define IDM_SETTINGS                    40002
 #define IDM_ABOUT                       40003

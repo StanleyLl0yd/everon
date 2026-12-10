@@ -28,11 +28,16 @@ cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 codesign --force --sign - "$app"
 codesign --verify --strict --verbose=2 "$app"
 codesign -dv --verbose=4 "$app" 2>&1 | grep 'Signature=adhoc'
+if "$binary" --everon-update-helper-v1; then
+    echo "Unbound update helper unexpectedly accepted" >&2
+    exit 1
+fi
 if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${RUNNER_OS:-}" == macOS ]]; then
     bash scripts/test-macos-lifecycle.sh "$app"
 fi
 mkdir -p build-macos/release
-ditto -c -k --keepParent "$app" build-macos/release/Everon-macOS-universal.zip
+python3 scripts/package-macos-update.py "$app" build-macos/release/Everon-macOS-universal.zip
+python3 scripts/package-macos-update.py --test build-macos/EveronUpdateTests build-macos/release/Everon-macOS-universal.zip "$major.$minor.$patch"
 (cd build-macos/release && shasum -a 256 Everon-macOS-universal.zip > Everon-macOS-universal.zip.sha256)
 verify_dir="$(mktemp -d)"
 trap 'rm -rf "$verify_dir"' EXIT

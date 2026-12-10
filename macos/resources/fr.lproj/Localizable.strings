@@ -44,3 +44,16 @@
 "settings_display_battery" = "Garder l’écran allumé sur batterie";
 "timer_indefinite" = "Indéfiniment";
 "input_permission" = "La saisie clavier nécessite une autorisation macOS.";
+"menu_updates" = "Rechercher des mises à jour...";
+"settings_auto_update" = "Rechercher les mises à jour chaque jour";
+"update_current" = "Vous avez la dernière version d’Everon.";
+"update_failed" = "Impossible de vérifier la mise à jour. Réessayez plus tard.";
+"update_available" = "Nouvelle version disponible : ";
+"update_open_release" = "Ouvrir la page officielle de la version ?";
+"update_release_page" = "Page de la version";
+"update_download" = "Télécharger la mise à jour";
+"update_downloading" = "Téléchargement et vérification…";
+"update_preparing" = "Préparation de l’installation…";
+"update_install_confirm" = "La mise à jour est vérifiée. L’installer et redémarrer Everon ?";
+"update_install_failed" = "Impossible d’installer la mise à jour en toute sécurité. Ouvrir la page officielle pour l’installer manuellement ?";
+"update_install_restart" = "Installer et redémarrer";

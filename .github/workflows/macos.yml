@@ -12,7 +12,7 @@ jobs:
   build:
     name: macOS Universal Release
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 20
     outputs:
       zip_sha256: ${{ steps.hash.outputs.zip_sha256 }}
     steps:
@@ -22,6 +22,8 @@ jobs:
           persist-credentials: false
       - name: Build, test and package
         run: bash scripts/build-macos.sh
+      - name: Test real signed update and rollback (disposable builds)
+        run: python3 scripts/test-macos-update.py
       - name: Record verified package checksum
         id: hash
         shell: bash
