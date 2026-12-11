@@ -33,6 +33,7 @@ seed() {
     defaults write "$domain" KeyPress -int 0
     defaults write "$domain" HotkeyPreset -int 0
     defaults write "$domain" NotifyOnToggle -bool false
+    defaults write "$domain" AutoUpdateCheck -bool false
     defaults write "$domain" RespectBatterySaver -bool false
     defaults write "$domain" AllowDisplayOnBattery -bool true
     defaults write "$domain" Language -string en
