@@ -30,15 +30,21 @@ fn title(hwnd: H, lang: Lang, sid: S) void {
 fn check(hwnd: H, id: i32, yes: bool) void {
     _ = a.CheckDlgButton(hwnd, id, @intFromBool(yes));
 }
-fn checked(hwnd: H, id: i32) bool { return a.IsDlgButtonChecked(hwnd, id) == 1; }
+fn checked(hwnd: H, id: i32) bool {
+    return a.IsDlgButtonChecked(hwnd, id) == 1;
+}
 fn enabled(hwnd: H, id: i32, yes: bool) void {
     _ = a.EnableWindow(a.GetDlgItem(hwnd, id), @intFromBool(yes));
 }
 fn combo(hwnd: H, id: i32, msg: u32, wp: usize, lp: isize) isize {
     return a.SendMessageW(a.GetDlgItem(hwnd, id), msg, wp, lp);
 }
-fn add(hwnd: H, id: i32, str: [:0]const u16) void { _ = combo(hwnd, id, a.CB_ADDSTRING, 0, a.param(str.ptr)); }
-fn select(hwnd: H, id: i32, index: usize) void { _ = combo(hwnd, id, a.CB_SETCURSEL, index, 0); }
+fn add(hwnd: H, id: i32, str: [:0]const u16) void {
+    _ = combo(hwnd, id, a.CB_ADDSTRING, 0, a.param(str.ptr));
+}
+fn select(hwnd: H, id: i32, index: usize) void {
+    _ = combo(hwnd, id, a.CB_SETCURSEL, index, 0);
+}
 fn selection(hwnd: H, id: i32) usize {
     const n = combo(hwnd, id, a.CB_GETCURSEL, 0, 0);
     return if (n < 0) 0 else @intCast(n);
@@ -68,7 +74,7 @@ fn hint(hwnd: H, state: *State) void {
 }
 fn controls(hwnd: H, state: *State) void {
     const key_on = selection(hwnd, a.IDC_KEY_COMBO) != 0;
-    for ([_]i32{a.IDC_PERIOD_EDIT, a.IDC_PERIOD_LABEL, a.IDC_PERIOD_SECONDS_LABEL}) |id| enabled(hwnd, id, key_on);
+    for ([_]i32{ a.IDC_PERIOD_EDIT, a.IDC_PERIOD_LABEL, a.IDC_PERIOD_SECONDS_LABEL }) |id| enabled(hwnd, id, key_on);
     enabled(hwnd, a.IDC_ALLOW_DISPLAY_BATTERY, checked(hwnd, a.IDC_KEEPDISPLAY_CHECK));
     const duration = checked(hwnd, a.IDC_TIMER_DURATION);
     enabled(hwnd, a.IDC_TIMER_DURATION_EDIT, duration);
@@ -82,17 +88,18 @@ fn localizeSettings(hwnd: H, state: *State, key_index: usize, hotkey_index: usiz
     const lang = state.settings.language;
     title(hwnd, lang, .SettingsTitle);
     const labels = [_]struct { i32, S }{
-        .{a.IDC_LANGUAGE_LABEL,.SettingsLanguage}, .{a.IDC_GENERAL_GROUP,.SettingsGeneral}, .{a.IDC_HOTKEYS_GROUP,.SettingsHotkeys},
-        .{a.IDC_PERIOD_LABEL,.SettingsPeriod}, .{a.IDC_PERIOD_SECONDS_LABEL,.SettingsPeriodSeconds}, .{a.IDC_KEYPRESS_LABEL,.SettingsKeyPress},
-        .{a.IDC_KEEPDISPLAY_CHECK,.SettingsKeepDisplay}, .{a.IDC_RESPECT_BATTERY_SAVER,.SettingsRespectBatterySaver}, .{a.IDC_ALLOW_DISPLAY_BATTERY,.SettingsAllowDisplayOnBattery},
-        .{a.IDC_NOTIFY_TOGGLE_CHECK,.SettingsNotifyOnToggle}, .{a.IDC_AUTOUPDATE_CHECK,.SettingsAutoUpdate}, .{a.IDC_AUTOSTART_CHECK,.SettingsAutoStart}, .{a.IDC_HOTKEY_LABEL,.SettingsHotkeyLabel},
-        .{a.IDC_TIMER_GROUP,.SettingsTimer}, .{a.IDC_TIMER_INDEFINITE,.SettingsTimerIndefinite}, .{a.IDC_TIMER_DURATION,.SettingsTimerDuration},
-        .{a.IDC_TIMER_DURATION_LABEL,.SettingsTimerMinutes}, .{a.IDC_TIMER_UNTIL,.SettingsTimerUntilTime}, .{1,.ButtonOK}, .{2,.ButtonCancel},
+        .{ a.IDC_LANGUAGE_LABEL, .SettingsLanguage },            .{ a.IDC_GENERAL_GROUP, .SettingsGeneral },                     .{ a.IDC_HOTKEYS_GROUP, .SettingsHotkeys },
+        .{ a.IDC_PERIOD_LABEL, .SettingsPeriod },                .{ a.IDC_PERIOD_SECONDS_LABEL, .SettingsPeriodSeconds },        .{ a.IDC_KEYPRESS_LABEL, .SettingsKeyPress },
+        .{ a.IDC_KEEPDISPLAY_CHECK, .SettingsKeepDisplay },      .{ a.IDC_RESPECT_BATTERY_SAVER, .SettingsRespectBatterySaver }, .{ a.IDC_ALLOW_DISPLAY_BATTERY, .SettingsAllowDisplayOnBattery },
+        .{ a.IDC_NOTIFY_TOGGLE_CHECK, .SettingsNotifyOnToggle }, .{ a.IDC_AUTOUPDATE_CHECK, .SettingsAutoUpdate },               .{ a.IDC_AUTOSTART_CHECK, .SettingsAutoStart },
+        .{ a.IDC_HOTKEY_LABEL, .SettingsHotkeyLabel },           .{ a.IDC_TIMER_GROUP, .SettingsTimer },                         .{ a.IDC_TIMER_INDEFINITE, .SettingsTimerIndefinite },
+        .{ a.IDC_TIMER_DURATION, .SettingsTimerDuration },       .{ a.IDC_TIMER_DURATION_LABEL, .SettingsTimerMinutes },         .{ a.IDC_TIMER_UNTIL, .SettingsTimerUntilTime },
+        .{ 1, .ButtonOK },                                       .{ 2, .ButtonCancel },
     };
     for (labels) |item| tx(hwnd, item[0], lang, item[1]);
     _ = combo(hwnd, a.IDC_KEY_COMBO, a.CB_RESETCONTENT, 0, 0);
     add(hwnd, a.IDC_KEY_COMBO, l.get(lang, .SettingsKeyPressOff));
-    for ([_][:0]const u16{w("F15"),w("F16"),w("F17")}) |v| add(hwnd, a.IDC_KEY_COMBO, v);
+    for ([_][:0]const u16{ w("F15"), w("F16"), w("F17") }) |v| add(hwnd, a.IDC_KEY_COMBO, v);
     select(hwnd, a.IDC_KEY_COMBO, key_index);
     _ = combo(hwnd, a.IDC_HOTKEY_COMBO, a.CB_RESETCONTENT, 0, 0);
     for (keys, 0..) |key, i| add(hwnd, a.IDC_HOTKEY_COMBO, if (i == 0) l.get(lang, .SettingsHotkeyNone) else key.label);
@@ -102,7 +109,7 @@ fn localizeSettings(hwnd: H, state: *State, key_index: usize, hotkey_index: usiz
 fn initSettings(hwnd: H, state: *State) void {
     const s = &state.settings;
     for (std.enums.values(Lang)) |lang| add(hwnd, a.IDC_LANGUAGE_COMBO, l.name(lang));
-    select(hwnd, a.IDC_LANGUAGE_COMBO, @intFromEnum(s.language));
+    select(hwnd, a.IDC_LANGUAGE_COMBO, @backingInt(s.language));
     _ = a.SetDlgItemInt(hwnd, a.IDC_PERIOD_EDIT, s.period_sec, 0);
     check(hwnd, a.IDC_KEEPDISPLAY_CHECK, s.keep_display);
     check(hwnd, a.IDC_RESPECT_BATTERY_SAVER, s.respect_battery_saver);
@@ -111,14 +118,21 @@ fn initSettings(hwnd: H, state: *State) void {
     check(hwnd, a.IDC_AUTOUPDATE_CHECK, s.auto_update);
     check(hwnd, a.IDC_AUTOSTART_CHECK, s.auto_start);
     _ = a.SetDlgItemInt(hwnd, a.IDC_TIMER_DURATION_EDIT, s.timer.duration_minutes, 0);
-    const radio: i32 = switch (s.timer.mode) { .duration => a.IDC_TIMER_DURATION, .until_time => a.IDC_TIMER_UNTIL, else => a.IDC_TIMER_INDEFINITE };
+    const radio: i32 = switch (s.timer.mode) {
+        .duration => a.IDC_TIMER_DURATION,
+        .until_time => a.IDC_TIMER_UNTIL,
+        else => a.IDC_TIMER_INDEFINITE,
+    };
     _ = a.CheckRadioButton(hwnd, a.IDC_TIMER_INDEFINITE, a.IDC_TIMER_UNTIL, radio);
     const time = if (s.timer.until_time.year == 0) tm.localNow() else s.timer.until_time;
     setTime(hwnd, a.IDC_TIMER_UNTIL_TIME, &time);
     const key_index: usize = if (s.virtual_key >= 0x7e and s.virtual_key <= 0x80) s.virtual_key - 0x7d else 0;
     var hotkey_index: usize = 0;
     if (s.hotkey.enabled) for (keys, 0..) |key, i| {
-        if (key.mods == s.hotkey.modifiers and key.vk == s.hotkey.vk) { hotkey_index = i; break; }
+        if (key.mods == s.hotkey.modifiers and key.vk == s.hotkey.vk) {
+            hotkey_index = i;
+            break;
+        }
     };
     localizeSettings(hwnd, state, key_index, hotkey_index);
 }
@@ -185,10 +199,10 @@ extern "user32" fn LoadImageW(H, a.ResourceName, u32, i32, i32, u32) callconv(.c
 extern "user32" fn GetSystemMetrics(i32) callconv(.c) i32;
 fn init(hwnd: H, state: *State) void {
     const module = GetModuleHandleW(null);
-    for ([_]usize{0,1}) |kind| {
+    for ([_]usize{ 0, 1 }) |kind| {
         const small = kind == 0;
-        const icon = LoadImageW(module,a.resource(a.IDI_EVERON),a.IMAGE_ICON,GetSystemMetrics(if (small) a.SM_CXSMICON else a.SM_CXICON),GetSystemMetrics(if (small) a.SM_CYSMICON else a.SM_CYICON),a.LR_SHARED);
-        if (icon != null) _ = a.SendMessageW(hwnd,a.WM_SETICON,kind,@bitCast(@intFromPtr(icon)));
+        const icon = LoadImageW(module, a.resource(a.IDI_EVERON), a.IMAGE_ICON, GetSystemMetrics(if (small) a.SM_CXSMICON else a.SM_CXICON), GetSystemMetrics(if (small) a.SM_CYSMICON else a.SM_CYICON), a.LR_SHARED);
+        if (icon != null) _ = a.SendMessageW(hwnd, a.WM_SETICON, kind, @bitCast(@intFromPtr(icon)));
     }
     const lang = state.settings.language;
     switch (state.kind) {
@@ -268,7 +282,7 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
                 if (index < 6) {
                     const k = selection(hwnd, a.IDC_KEY_COMBO);
                     const h = selection(hwnd, a.IDC_HOTKEY_COMBO);
-                    state.settings.language = @enumFromInt(index);
+                    state.settings.language = @fromBackingInt(@intCast(index));
                     localizeSettings(hwnd, state, k, h);
                 }
                 return 1;
@@ -308,10 +322,14 @@ pub fn about(instance: H, parent: H, lang: Lang) void {
     var state = State{ .settings = .{ .language = lang }, .parent = parent, .kind = .about };
     if (runDialog(instance, a.IDD_ABOUT, &state) == -1) {
         var t: a.Text = .{};
-        for ([_]S{.AboutVersion,.AboutTagline,.AboutLicense,.AboutWebsite,.AboutPrivacy}) |id| {
-            t.add(l.get(lang, id)); t.add(w("\n"));
+        for ([_]S{ .AboutVersion, .AboutTagline, .AboutLicense, .AboutWebsite, .AboutPrivacy }) |id| {
+            t.add(l.get(lang, id));
+            t.add(w("\n"));
         }
-        t.add(w("Stanley Lloyd\n")); t.add(website); t.add(w("\n")); t.add(privacy);
+        t.add(w("Stanley Lloyd\n"));
+        t.add(website);
+        t.add(w("\n"));
+        t.add(privacy);
         _ = a.MessageBoxW(parent, t.slice().ptr, l.get(lang, .AboutTitle).ptr, a.MB_ICONINFORMATION);
     }
 }

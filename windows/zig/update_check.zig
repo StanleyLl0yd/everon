@@ -32,16 +32,16 @@ const Redirect = struct { host: a.Wide, path: [:0]const u16 };
 fn assetRedirect(location: [:0]const u16) ?Redirect {
     // No ambient credentials, user-info, alternate ports, fragments or arbitrary hosts.
     for (location) |c| if (c < 33 or c > 126 or c == '#' or c == '\\') return null;
-    const hosts = [_][:0]const u16{w("release-assets.githubusercontent.com"), w("objects.githubusercontent.com"), w("github-releases.githubusercontent.com")};
-    const prefixes = [_][:0]const u16{w("https://release-assets.githubusercontent.com/"), w("https://objects.githubusercontent.com/"), w("https://github-releases.githubusercontent.com/")};
+    const hosts = [_][:0]const u16{ w("release-assets.githubusercontent.com"), w("objects.githubusercontent.com"), w("github-releases.githubusercontent.com") };
+    const prefixes = [_][:0]const u16{ w("https://release-assets.githubusercontent.com/"), w("https://objects.githubusercontent.com/"), w("https://github-releases.githubusercontent.com/") };
     for (hosts, prefixes) |host, prefix| {
         if (std.mem.startsWith(u16, location, prefix) and location.len > prefix.len)
-            return .{ .host = host.ptr, .path = location[prefix.len-1..] };
+            return .{ .host = host.ptr, .path = location[prefix.len - 1 ..] };
     }
     return null;
 }
 fn receive(host: a.Wide, path: a.Wide, buffer: []u8, allow_redirect: bool, json: bool) !usize {
-    return receiveCancellable(host,path,buffer,allow_redirect,json,null);
+    return receiveCancellable(host, path, buffer, allow_redirect, json, null);
 }
 fn cancelled(flag: ?*const std.atomic.Value(bool)) bool {
     return if (flag) |value| value.load(.acquire) else false;
@@ -51,9 +51,9 @@ fn receiveCancellable(host: a.Wide, path: a.Wide, buffer: []u8, allow_redirect: 
     const session = WinHttpOpen(w("Everon Update"), 4, null, null, 0) orelse return error.Network;
     defer _ = WinHttpCloseHandle(session);
     if (WinHttpSetTimeouts(session, 5000, 10000, 10000, 10000) == 0) return error.Network;
-    return receiveOnSession(session, host, path, buffer, allow_redirect, json, GetTickCount64(),cancel);
+    return receiveOnSession(session, host, path, buffer, allow_redirect, json, GetTickCount64(), cancel);
 }
-fn receiveOnSession(session: H, host: a.Wide, path: a.Wide, buffer: []u8, allow_redirect: bool, json: bool, start: u64, cancel: ?*const std.atomic.Value(bool)) error{Network,ResponseTooLarge,Cancelled}!usize {
+fn receiveOnSession(session: H, host: a.Wide, path: a.Wide, buffer: []u8, allow_redirect: bool, json: bool, start: u64, cancel: ?*const std.atomic.Value(bool)) error{ Network, ResponseTooLarge, Cancelled }!usize {
     if (cancelled(cancel)) return error.Cancelled;
     if (GetTickCount64() -| start > 30000) return error.Network;
     const connection = WinHttpConnect(session, host, 443, 0) orelse return error.Network;
@@ -78,7 +78,7 @@ fn receiveOnSession(session: H, host: a.Wide, path: a.Wide, buffer: []u8, allow_
         const length = bytes / 2;
         if (location[length] != 0 or std.mem.indexOfScalar(u16, location[0..length], 0) != null) return error.Network;
         const redirect = assetRedirect(location[0..length :0]) orelse return error.Network;
-        return receiveOnSession(session, redirect.host, redirect.path.ptr, buffer, false, false, start,cancel);
+        return receiveOnSession(session, redirect.host, redirect.path.ptr, buffer, false, false, start, cancel);
     }
     if (status != 200 or buffer.len == 0) return error.Network;
     var total: usize = 0;
@@ -86,7 +86,7 @@ fn receiveOnSession(session: H, host: a.Wide, path: a.Wide, buffer: []u8, allow_
         if (cancelled(cancel)) return error.Cancelled;
         if (GetTickCount64() -| start > 30000) return error.Network;
         var count: u32 = 0;
-        if (WinHttpReadData(request, buffer[total..].ptr, @intCast(@min(buffer.len-total, 16384)), &count) == 0) return error.Network;
+        if (WinHttpReadData(request, buffer[total..].ptr, @intCast(@min(buffer.len - total, 16384)), &count) == 0) return error.Network;
         if (count == 0) return total;
         total += count;
     }
@@ -142,24 +142,32 @@ pub fn fetchVerified(current: protocol.Version) !?Offer {
 pub const Payload = struct {
     storage: []u8,
     size: usize,
-    pub fn bytes(self: Payload) []const u8 { return self.storage[0..self.size]; }
-    pub fn deinit(self: Payload) void { std.heap.page_allocator.free(self.storage); }
+    pub fn bytes(self: Payload) []const u8 {
+        return self.storage[0..self.size];
+    }
+    pub fn deinit(self: Payload) void {
+        std.heap.page_allocator.free(self.storage);
+    }
 };
 
 // Worker-only; caller must use an offer from fetchVerified. The future installer
 // must independently reauthenticate the signed metadata and staged file.
 pub fn fetchPayload(offer: *const Offer, current: protocol.Version, cancel: *const std.atomic.Value(bool)) !Payload {
     const verified = try offer.authenticate(current);
-    const platform: protocol.Platform = switch (builtin.cpu.arch) { .x86_64 => .windows_x64, .aarch64 => .windows_arm64, else => return error.UnsupportedArchitecture };
-    const asset = verified.assets[@intFromEnum(platform)];
+    const platform: protocol.Platform = switch (builtin.cpu.arch) {
+        .x86_64 => .windows_x64,
+        .aarch64 => .windows_arm64,
+        else => return error.UnsupportedArchitecture,
+    };
+    const asset = verified.assets[@backingInt(platform)];
     if (asset.size == 0 or asset.size > protocol.max_asset_bytes) return error.InvalidRelease;
     const name: [:0]const u16 = if (platform == .windows_arm64) w("Everon-arm64.exe") else w("Everon.exe");
-    const path = assetPath(verified.version,name);
-    const storage = try std.heap.page_allocator.alloc(u8,@as(usize,asset.size)+1);
+    const path = assetPath(verified.version, name);
+    const storage = try std.heap.page_allocator.alloc(u8, @as(usize, asset.size) + 1);
     errdefer std.heap.page_allocator.free(storage);
-    const size = try receiveCancellable(w("github.com"),path.slice().ptr,storage,true,false,cancel);
+    const size = try receiveCancellable(w("github.com"), path.slice().ptr, storage, true, false, cancel);
     if (cancelled(cancel)) return error.Cancelled;
-    if (!protocol.matchesAsset(storage[0..size],asset) or !protocol.validWindowsPayload(storage[0..size],platform))
+    if (!protocol.matchesAsset(storage[0..size], asset) or !protocol.validWindowsPayload(storage[0..size], platform))
         return error.InvalidPayload;
     return .{ .storage = storage, .size = size };
 }
@@ -168,15 +176,15 @@ test "release redirects only reach the exact official HTTPS asset hosts" {
     @setEvalBranchQuota(10000);
     const redirect = assetRedirect(w("https://release-assets.githubusercontent.com/example?key=abc")) orelse return error.InvalidRedirect;
     try std.testing.expectEqualSlices(u16, w("/example?key=abc"), redirect.path);
-    for ([_][:0]const u16{w("http://release-assets.githubusercontent.com/x"), w("https://release-assets.githubusercontent.com.evil.example/x"), w("https://release-assets.githubusercontent.com@evil.example/x"), w("https://release-assets.githubusercontent.com:443/x"), w("https://release-assets.githubusercontent.com/x#fragment"), w("https://release-assets.githubusercontent.com/x\\y"), w("https://github.com/x")}) |bad|
+    for ([_][:0]const u16{ w("http://release-assets.githubusercontent.com/x"), w("https://release-assets.githubusercontent.com.evil.example/x"), w("https://release-assets.githubusercontent.com@evil.example/x"), w("https://release-assets.githubusercontent.com:443/x"), w("https://release-assets.githubusercontent.com/x#fragment"), w("https://release-assets.githubusercontent.com/x\\y"), w("https://github.com/x") }) |bad|
         try std.testing.expect(assetRedirect(bad) == null);
-    const path = assetPath(.{3,10,1}, w("everon-update-v1.txt"));
+    const path = assetPath(.{ 3, 10, 1 }, w("everon-update-v1.txt"));
     try std.testing.expectEqualSlices(u16, w("/StanleyLl0yd/everon/releases/download/v3.10.1/everon-update-v1.txt"), path.slice());
 }
 
 test "stable GitHub release discovery is bounded and ignores supplied URLs" {
-    try std.testing.expectEqual(protocol.Version{3,10,0}, try parseLatest("{\"tag_name\":\"v3.10.0\",\"draft\":false,\"prerelease\":false,\"html_url\":\"https://example.invalid\"}"));
-    for ([_][]const u8{"{}", "[]", "{\"tag_name\":\"v3.3.1-rc1\",\"draft\":false,\"prerelease\":false}", "{\"tag_name\":\"v3.3.1\",\"draft\":true,\"prerelease\":false}", "{\"tag_name\":\"v3.3.1\",\"draft\":0,\"prerelease\":false}"}) |bad|
+    try std.testing.expectEqual(protocol.Version{ 3, 10, 0 }, try parseLatest("{\"tag_name\":\"v3.10.0\",\"draft\":false,\"prerelease\":false,\"html_url\":\"https://example.invalid\"}"));
+    for ([_][]const u8{ "{}", "[]", "{\"tag_name\":\"v3.3.1-rc1\",\"draft\":false,\"prerelease\":false}", "{\"tag_name\":\"v3.3.1\",\"draft\":true,\"prerelease\":false}", "{\"tag_name\":\"v3.3.1\",\"draft\":0,\"prerelease\":false}" }) |bad|
         try std.testing.expectError(error.InvalidRelease, parseLatest(bad));
     // Compile the actual network boundary, without live requests in unit tests.
     const fetch = &fetchVerified;
@@ -188,6 +196,6 @@ test "stable GitHub release discovery is bounded and ignores supplied URLs" {
 test "cancelled download does not start a network session" {
     const cancel = std.atomic.Value(bool).init(true);
     var buffer: [8]u8 = @splat(0xa5);
-    try std.testing.expectError(error.Cancelled,receiveCancellable(w("invalid.invalid"),w("/"),&buffer,false,false,&cancel));
-    try std.testing.expectEqualSlices(u8,&@as([8]u8,@splat(0xa5)),&buffer);
+    try std.testing.expectError(error.Cancelled, receiveCancellable(w("invalid.invalid"), w("/"), &buffer, false, false, &cancel));
+    try std.testing.expectEqualSlices(u8, &@as([8]u8, @splat(0xa5)), &buffer);
 }

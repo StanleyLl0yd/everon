@@ -33,7 +33,9 @@ pub fn newer(candidate: Version, current: Version) bool {
     }
     return false;
 }
-fn lowerHex(c: u8) bool { return (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f'); }
+fn lowerHex(c: u8) bool {
+    return (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f');
+}
 fn readHex(comptime n: usize, text: []const u8) ![n]u8 {
     if (text.len != n * 2) return error.InvalidManifest;
     for (text) |c| if (!lowerHex(c)) return error.InvalidManifest;
@@ -55,12 +57,12 @@ pub fn parse(data: []const u8) !Manifest {
     if (commit.len != 40) return error.InvalidManifest;
     for (commit) |c| if (!lowerHex(c)) return error.InvalidManifest;
     var result: Manifest = .{ .version = version, .commit = commit[0..40].*, .assets = undefined };
-    for ([_][]const u8{"windows-x64=", "windows-arm64=", "macos-universal="}, &result.assets) |prefix, *asset| {
+    for ([_][]const u8{ "windows-x64=", "windows-arm64=", "macos-universal=" }, &result.assets) |prefix, *asset| {
         const value = try field(&lines, prefix);
         const sep = std.mem.indexOfScalar(u8, value, ':') orelse return error.InvalidManifest;
         const size = try decimal(value[0..sep], max_asset_bytes);
         if (size == 0) return error.InvalidManifest;
-        asset.* = .{ .size = size, .sha256 = try readHex(32, value[sep+1..]) };
+        asset.* = .{ .size = size, .sha256 = try readHex(32, value[sep + 1 ..]) };
     }
     if (!std.mem.eql(u8, lines.next() orelse return error.InvalidManifest, "") or lines.next() != null) return error.InvalidManifest;
     return result;
@@ -69,50 +71,54 @@ pub fn parse(data: []const u8) !Manifest {
 pub fn matchesAsset(data: []const u8, asset: Asset) bool {
     if (asset.size == 0 or asset.size > max_asset_bytes or data.len != asset.size) return false;
     var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data,&digest,.{});
-    return std.mem.eql(u8,&digest,&asset.sha256);
+    std.crypto.hash.sha2.Sha256.hash(data, &digest, .{});
+    return std.mem.eql(u8, &digest, &asset.sha256);
 }
 
 // Validate the executable kind and machine before any staging/replacement.
 // The signed digest remains the authority for the exact bytes.
 pub fn validWindowsPayload(data: []const u8, platform: Platform) bool {
-    const machine: u16 = switch (platform) { .windows_x64 => 0x8664, .windows_arm64 => 0xaa64, else => return false };
-    if (data.len < 64 or !std.mem.eql(u8,data[0..2],"MZ")) return false;
-    const offset: usize = std.mem.readInt(u32,data[60..64],.little);
-    if (offset < 64 or offset > data.len-24) return false;
+    const machine: u16 = switch (platform) {
+        .windows_x64 => 0x8664,
+        .windows_arm64 => 0xaa64,
+        else => return false,
+    };
+    if (data.len < 64 or !std.mem.eql(u8, data[0..2], "MZ")) return false;
+    const offset: usize = std.mem.readInt(u32, data[60..64], .little);
+    if (offset < 64 or offset > data.len - 24) return false;
     const header = data[offset..];
-    if (!std.mem.eql(u8,header[0..4],"PE\x00\x00") or std.mem.readInt(u16,header[4..6],.little) != machine) return false;
-    const sections = std.mem.readInt(u16,header[6..8],.little);
-    const optional: usize = std.mem.readInt(u16,header[20..22],.little);
-    const flags = std.mem.readInt(u16,header[22..24],.little);
+    if (!std.mem.eql(u8, header[0..4], "PE\x00\x00") or std.mem.readInt(u16, header[4..6], .little) != machine) return false;
+    const sections = std.mem.readInt(u16, header[6..8], .little);
+    const optional: usize = std.mem.readInt(u16, header[20..22], .little);
+    const flags = std.mem.readInt(u16, header[22..24], .little);
     if (sections == 0 or sections > 96 or flags & 2 == 0 or flags & 0x2000 != 0 or
-        optional < 112 or optional > header.len-24) return false;
-    if (header.len-24-optional < @as(usize,sections)*40) return false;
-    return std.mem.readInt(u16,header[24..26],.little) == 0x20b and std.mem.readInt(u16,header[92..94],.little) == 2;
+        optional < 112 or optional > header.len - 24) return false;
+    if (header.len - 24 - optional < @as(usize, sections) * 40) return false;
+    return std.mem.readInt(u16, header[24..26], .little) == 0x20b and std.mem.readInt(u16, header[92..94], .little) == 2;
 }
 
 test "payload size hash and PE target must all agree" {
     var bytes: [256]u8 = @splat(0);
     bytes[0..2].* = "MZ".*;
-    std.mem.writeInt(u32,bytes[60..64],64,.little);
+    std.mem.writeInt(u32, bytes[60..64], 64, .little);
     bytes[64..68].* = "PE\x00\x00".*;
-    std.mem.writeInt(u16,bytes[68..70],0x8664,.little);
-    std.mem.writeInt(u16,bytes[70..72],1,.little);
-    std.mem.writeInt(u16,bytes[84..86],112,.little);
-    std.mem.writeInt(u16,bytes[86..88],2,.little);
-    std.mem.writeInt(u16,bytes[88..90],0x20b,.little);
-    std.mem.writeInt(u16,bytes[156..158],2,.little);
+    std.mem.writeInt(u16, bytes[68..70], 0x8664, .little);
+    std.mem.writeInt(u16, bytes[70..72], 1, .little);
+    std.mem.writeInt(u16, bytes[84..86], 112, .little);
+    std.mem.writeInt(u16, bytes[86..88], 2, .little);
+    std.mem.writeInt(u16, bytes[88..90], 0x20b, .little);
+    std.mem.writeInt(u16, bytes[156..158], 2, .little);
     var asset: Asset = .{ .size = bytes.len, .sha256 = undefined };
-    std.crypto.hash.sha2.Sha256.hash(&bytes,&asset.sha256,.{});
-    try std.testing.expect(matchesAsset(&bytes,asset));
-    try std.testing.expect(validWindowsPayload(&bytes,.windows_x64));
-    try std.testing.expect(!validWindowsPayload(&bytes,.windows_arm64));
-    try std.testing.expect(!validWindowsPayload(&bytes,.macos_universal));
-    try std.testing.expect(!matchesAsset(bytes[0..255],asset));
+    std.crypto.hash.sha2.Sha256.hash(&bytes, &asset.sha256, .{});
+    try std.testing.expect(matchesAsset(&bytes, asset));
+    try std.testing.expect(validWindowsPayload(&bytes, .windows_x64));
+    try std.testing.expect(!validWindowsPayload(&bytes, .windows_arm64));
+    try std.testing.expect(!validWindowsPayload(&bytes, .macos_universal));
+    try std.testing.expect(!matchesAsset(bytes[0..255], asset));
     bytes[255] = 1;
-    try std.testing.expect(!matchesAsset(&bytes,asset));
-    std.mem.writeInt(u32,bytes[60..64],0xffffffff,.little);
-    try std.testing.expect(!validWindowsPayload(&bytes,.windows_x64));
+    try std.testing.expect(!matchesAsset(&bytes, asset));
+    std.mem.writeInt(u32, bytes[60..64], 0xffffffff, .little);
+    try std.testing.expect(!validWindowsPayload(&bytes, .windows_x64));
 }
 
 const PaddingInfo = extern struct { algorithm: a.Wide };
@@ -130,10 +136,10 @@ pub fn verify(data: []const u8, signature: []const u8, modulus: [384]u8) bool {
     if (BCryptOpenAlgorithmProvider(&algorithm, w("RSA"), null, 0) != 0) return false;
     defer _ = BCryptCloseAlgorithmProvider(algorithm, 0);
     var blob: [24 + 3 + 384]u8 = @splat(0);
-    for ([_]u32{0x31415352, 3072, 3, 384, 0, 0}, 0..) |value, i| {
-        std.mem.writeInt(u32, blob[i*4..][0..4], value, .little);
+    for ([_]u32{ 0x31415352, 3072, 3, 384, 0, 0 }, 0..) |value, i| {
+        std.mem.writeInt(u32, blob[i * 4 ..][0..4], value, .little);
     }
-    blob[24..27].* = .{1, 0, 1};
+    blob[24..27].* = .{ 1, 0, 1 };
     blob[27..].* = modulus;
     var key: H = null;
     if (BCryptImportKeyPair(algorithm, null, w("RSAPUBLICBLOB"), &key, &blob, blob.len, 0) != 0) return false;
@@ -154,8 +160,8 @@ pub fn authenticated(data: []const u8, signature: []const u8, modulus: [384]u8, 
 // An unprovisioned checkout can test the protocol but cannot authenticate production updates.
 const pinned_key_text = @embedFile("update_public_key.hex");
 fn pinnedModulus() ![384]u8 {
-    if (pinned_key_text.len != 769 or pinned_key_text[pinned_key_text.len-1] != '\n') return error.SigningKeyUnavailable;
-    return readHex(384, pinned_key_text[0..pinned_key_text.len-1]) catch error.SigningKeyUnavailable;
+    if (pinned_key_text.len != 769 or pinned_key_text[pinned_key_text.len - 1] != '\n') return error.SigningKeyUnavailable;
+    return readHex(384, pinned_key_text[0 .. pinned_key_text.len - 1]) catch error.SigningKeyUnavailable;
 }
 pub fn authenticatePinned(data: []const u8, signature: []const u8, current: Version) !Manifest {
     const modulus = try pinnedModulus();
@@ -166,13 +172,13 @@ const fixture = "everon-update-v1\nversion=3.3.1\ncommit=0123456789abcdef0123456
 test "signed manifest fixture and rejection of changed bytes, signatures, key, version" {
     const modulus = try readHex(384, "96ceb7d8c5a9293e2012ef7b019391722bc858d3b96c36a8b35006a56655cc53dcb2ca1540457aaa6b1ab0b14926b2df27b6f48abb94d23f49d9f5d9e1a7d083c561d8e4bdf434952ffb9a815659f25013684e88c5c4ce032125462dc2c1fc9b55f5b9dbbe4ed79d21e7174301018b24b64d7bca91cdd79ae28989dd42213095dde6e67ab10941e405a9daf789eebd0f78be7d5d47595401664ef06ee179d3392c9fbfe4ca91684625c96571020b9eb361b7af83cbc61eef898a4b78434d3f10d97c48cb440121da022bdb9dc2986b849d8f6771d5aa690e2457ab03585a6228244387897dbfaefd39c5641981e3769c0bf79f7a63476e40fde57b3e2182a51e161fe04d1dab6a9a27cfd71a46009af4e6db8decd11fcc8d343a878ab93a68928d8461e32d693678375bc4b50bb73935517468d2303a2b065651a4e4f863c81eb70183a28cbb362c7561520e8883ff2057cf7e69c1023ea797368df3d0c019bc7356239aaa951a458f733cd2953c4713c862f944c863b1423f301f1d366d5779");
     const signature = try readHex(384, "358005d962d66620b8ce5a526537fea2cf8aa5682dfe88c58ab4bfd936e922ff55e84b2e64e57ba716eb45cb997efd3088da6a7a4fa8e1162a0b4def959e6f7a84bc03489aedb8bb77d4ce8d60c1e6708969152e7404d23ceeb418d99f6d9ddd952f1ac6a9cc070879abb31736cc495d4d4ada9488078163e6c49149f6270093c7386115546bbd0caafc2085d0188d427debb16e94760a6a5d8452f0652f58d0560ea601ef5c02b244bdebab48d298e8c2ecbf8ba3b6904853aa6a0a3b3c41439ab92aaa2f1af889d72cccb9f19f96cc957bbf0f9e9541674ae8f5a0c336e0962a823e91abbd344e75cbaa4aebd64bc08a8ea1c6568e10dffe8f7abb0bdc62f1a7ff71777e2afecaf89277c126e660a76bf3aa58ddaef967a54f5b485e24415205347c95b4b01256915031eba3517ca2a400a3fec32f821fafc26865543762dffb1ebc693489017ad3fb505cd025ebe8c2703e0e7a6722e650a0ecbc0bd34946e9ff8da691ce39bea21dd26b179084ed28494c808c1abaa216903ddbdfd2ec4c");
-    const result = try authenticated(fixture, &signature, modulus, .{3,3,0});
-    try std.testing.expectEqual(Version{3,3,1}, result.version);
+    const result = try authenticated(fixture, &signature, modulus, .{ 3, 3, 0 });
+    try std.testing.expectEqual(Version{ 3, 3, 1 }, result.version);
     // A public fixture must never be accepted as a production update.
-    if (authenticatePinned(fixture, &signature, .{3,3,0})) |_| return error.TestKeyTrusted else |_| {}
-    try std.testing.expectEqual(@as(u32,851456), result.assets[1].size);
-    try std.testing.expectError(error.NotNewer, authenticated(fixture, &signature, modulus, .{3,3,1}));
-    try std.testing.expectError(error.NotNewer, authenticated(fixture, &signature, modulus, .{3,4,0}));
+    if (authenticatePinned(fixture, &signature, .{ 3, 3, 0 })) |_| return error.TestKeyTrusted else |_| {}
+    try std.testing.expectEqual(@as(u32, 851456), result.assets[1].size);
+    try std.testing.expectError(error.NotNewer, authenticated(fixture, &signature, modulus, .{ 3, 3, 1 }));
+    try std.testing.expectError(error.NotNewer, authenticated(fixture, &signature, modulus, .{ 3, 4, 0 }));
     var changed = fixture[0..fixture.len].*;
     changed[0] = 'x';
     try std.testing.expect(!verify(&changed, &signature, modulus));
@@ -183,11 +189,11 @@ test "signed manifest fixture and rejection of changed bytes, signatures, key, v
     bad_key[1] ^= 1;
     try std.testing.expect(!verify(fixture, &signature, bad_key));
     try std.testing.expect(!verify(fixture, signature[0..383], modulus));
-    try std.testing.expectError(error.InvalidManifest, parse(fixture[0..fixture.len-1]));
+    try std.testing.expectError(error.InvalidManifest, parse(fixture[0 .. fixture.len - 1]));
     try std.testing.expectError(error.InvalidManifest, parse(fixture ++ "\n"));
 }
 test "strict numeric stable versions" {
-    for ([_][]const u8{"", "v3.3.1", "3.03.1", "3.3.1-beta", "3.3", "3.3.1.0", "65536.0.0", "1.0.-1", "1.0.+1", "1.0.1 "}) |value|
+    for ([_][]const u8{ "", "v3.3.1", "3.03.1", "3.3.1-beta", "3.3", "3.3.1.0", "65536.0.0", "1.0.-1", "1.0.+1", "1.0.1 " }) |value|
         try std.testing.expectError(error.InvalidManifest, parseVersion(value));
     try std.testing.expect(newer(try parseVersion("3.10.0"), try parseVersion("3.9.9")));
     try std.testing.expect(!newer(try parseVersion("3.9.9"), try parseVersion("3.10.0")));
