@@ -1,0 +1,29 @@
+name: Read public SonarCloud findings
+on:
+  push:
+    branches:
+      - test/sonar-pr51-diagnostics
+permissions:
+  contents: read
+jobs:
+  findings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read pull request security findings
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 30 --retry 1 \
+            'https://sonarcloud.io/api/issues/search?componentKeys=StanleyLl0yd_everon&pullRequest=51&resolved=false&ps=100' \
+            -o /tmp/sonar-findings.json
+          python3 - <<'PY'
+          import json
+          with open('/tmp/sonar-findings.json', encoding='utf-8') as f:
+              data = json.load(f)
+          print('SONAR_TOTAL', data.get('total'))
+          for issue in data.get('issues', []):
+              print('SONAR_FINDING', json.dumps({k: issue.get(k) for k in ('key', 'rule', 'severity', 'type', 'component', 'line', 'textRange', 'message', 'impacts')}, ensure_ascii=False))
+          if data.get('total', 0) > len(data.get('issues', [])):
+              raise SystemExit('Findings require pagination')
+          PY
