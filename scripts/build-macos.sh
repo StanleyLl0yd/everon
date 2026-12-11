@@ -27,6 +27,7 @@ for lang in en ru fr de it es; do
         de) update_label='Täglich nach Updates suchen' ;;
         it) update_label='Cerca aggiornamenti ogni giorno' ;;
         es) update_label='Buscar actualizaciones a diario' ;;
+        *) echo "Unsupported locale: $lang" >&2; exit 1 ;;
     esac
     strings="$app/Contents/Resources/$lang.lproj/Localizable.strings"
     plutil -lint "$strings"
@@ -46,8 +47,8 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hoste
     bash scripts/test-macos-lifecycle.sh "$app"
 fi
 mkdir -p build-macos/release
-python3 scripts/package-macos-update.py "$app" build-macos/release/Everon-macOS-universal.zip
-python3 scripts/package-macos-update.py --test build-macos/EveronUpdateTests build-macos/release/Everon-macOS-universal.zip "$major.$minor.$patch"
+python3 scripts/package-macos-update.py
+python3 scripts/package-macos-update.py --test
 (cd build-macos/release && shasum -a 256 Everon-macOS-universal.zip > Everon-macOS-universal.zip.sha256)
 verify_dir="$(mktemp -d)"
 trap 'rm -rf "$verify_dir"' EXIT

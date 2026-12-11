@@ -149,7 +149,10 @@ def build_app(source, build):
 
 
 def package(app, output_path):
-    run("python3", REPO / "scripts/package-macos-update.py", app, output_path)
+    spec = importlib.util.spec_from_file_location("packager", REPO / "scripts/package-macos-update.py")
+    packager = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(packager)
+    packager.package(app, output_path)
 
 
 def run_case(root, old_app, candidate_zip, tag, modulus, key, signer, rollback, quit_tool):

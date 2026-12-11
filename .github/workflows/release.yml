@@ -289,19 +289,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/sign-update-manifest.py --tag "$TAG" --commit "$TARGET_SHA" \
-            --x64 release/build/Release/Everon.exe --arm64 release/arm64/Everon-arm64.exe \
-            --macos release/macos/Everon-macOS-universal.zip \
-            --public-key windows/zig/update_public_key.hex --output release/update
+          python3 scripts/sign-update-manifest.py --tag "$TAG" --commit "$TARGET_SHA"
 
       - name: Verify signed metadata independently without private key
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/sign-update-manifest.py --verify-only --tag "$TAG" --commit "$TARGET_SHA" \
-            --x64 release/build/Release/Everon.exe --arm64 release/arm64/Everon-arm64.exe \
-            --macos release/macos/Everon-macOS-universal.zip \
-            --public-key windows/zig/update_public_key.hex --output release/update
+          python3 scripts/sign-update-manifest.py --verify-only --tag "$TAG" --commit "$TARGET_SHA"
 
       - name: Discard dry-run metadata
         if: ${{ always() && inputs.dry_run }}
@@ -396,10 +390,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$TARGET_SHA" && "$TARGET_SHA" == "$GITHUB_SHA" ]]
-          python3 scripts/sign-update-manifest.py --verify-only --tag "$TAG" --commit "$TARGET_SHA" \
-            --x64 release/build/Release/Everon.exe --arm64 release/arm64/Everon-arm64.exe \
-            --macos release/macos/Everon-macOS-universal.zip \
-            --public-key windows/zig/update_public_key.hex --output release/update
+          python3 scripts/sign-update-manifest.py --verify-only --tag "$TAG" --commit "$TARGET_SHA"
 
       - name: Ensure release tag
         shell: bash

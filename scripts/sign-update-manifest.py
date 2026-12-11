@@ -16,6 +16,12 @@ ASSETS = (
 )
 DER_PREFIX = bytes.fromhex("3082018a0282018100")
 DER_EXPONENT = bytes.fromhex("0203010001")
+REPO = Path(__file__).resolve().parents[1]
+RELEASE = REPO / "release"
+PUBLIC_KEY = REPO / "windows/zig/update_public_key.hex"
+RELEASE_ASSETS = (RELEASE / "build/Release/Everon.exe", RELEASE / "arm64/Everon-arm64.exe",
+                  RELEASE / "macos/Everon-macOS-universal.zip")
+METADATA = RELEASE / "update"
 
 
 def stable_version(tag):
@@ -190,28 +196,23 @@ def main():
     parser.add_argument("--verify-only", action="store_true")
     parser.add_argument("--tag")
     parser.add_argument("--commit")
-    parser.add_argument("--x64", type=Path)
-    parser.add_argument("--arm64", type=Path)
-    parser.add_argument("--macos", type=Path)
-    parser.add_argument("--public-key", type=Path, help="Pinned lowercase modulus in a text file")
-    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.self_test:
         self_test()
         return
-    if not all((args.tag, args.commit, args.x64, args.arm64, args.macos, args.public_key, args.output)):
-        parser.error("All release arguments are required")
+    if not args.tag or not args.commit:
+        parser.error("Release tag and commit are required")
     key = os.environ.pop("EVERON_UPDATE_SIGNING_KEY", "").encode("ascii")
-    modulus = args.public_key.read_text(encoding="ascii").removesuffix("\n")
-    message = manifest_bytes(args.tag, args.commit, (args.x64, args.arm64, args.macos))
+    modulus = PUBLIC_KEY.read_text(encoding="ascii").removesuffix("\n")
+    message = manifest_bytes(args.tag, args.commit, RELEASE_ASSETS)
     if args.verify_only:
-        verify_release_metadata(args.output, message, modulus)
+        verify_release_metadata(METADATA, message, modulus)
         print("Verified signed update metadata for", args.tag)
         return
     signature = sign_and_verify(message, key, modulus)
-    args.output.mkdir(parents=True, exist_ok=True)
-    metadata_path = args.output / "everon-update-v1.txt"
-    signature_path = args.output / "everon-update-v1.sig"
+    METADATA.mkdir(parents=True, exist_ok=True)
+    metadata_path = METADATA / "everon-update-v1.txt"
+    signature_path = METADATA / "everon-update-v1.sig"
     if metadata_path.exists() or signature_path.exists():
         raise ValueError("Refusing to overwrite an existing manifest or signature")
     with metadata_path.open("xb") as stream:

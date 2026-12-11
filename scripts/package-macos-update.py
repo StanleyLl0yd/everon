@@ -2,6 +2,7 @@
 """Package the fixed Everon app layout for the native bounded ZIP32 extractor."""
 import argparse
 from pathlib import Path
+import re
 import stat
 import struct
 import subprocess
@@ -18,6 +19,11 @@ FILES = (
 OPTIONAL = "Contents/PkgInfo"
 PREFIX = "Everon.app/"
 LIMIT = 32 * 1024 * 1024
+REPO = Path(__file__).resolve().parents[1]
+BUILD = REPO / "build-macos"
+APP = BUILD / "Everon.app"
+ARCHIVE = BUILD / "release/Everon-macOS-universal.zip"
+TEST_EXECUTABLE = BUILD / "EveronUpdateTests"
 
 
 def write_zip(output, entries):
@@ -54,44 +60,49 @@ def package(app, output):
         raise ValueError("Package exceeds update size limit")
 
 
-def test(executable, package_path, version):
-    subprocess.run([executable, "--verify-archive", str(package_path), version], check=True)
-    with zipfile.ZipFile(package_path) as archive:
+def test():
+    source = (REPO / "src/Version.h").read_text(encoding="ascii")
+    components = [re.search(rf"^#define VER_{part} ([0-9]{{1,5}})$", source, re.M)[1]
+                  for part in ("MAJOR", "MINOR", "PATCH")]
+    if any(int(part) > 65535 for part in components):
+        raise ValueError("Invalid source version")
+    version = ".".join(components)
+    if TEST_EXECUTABLE.is_symlink() or not TEST_EXECUTABLE.is_file():
+        raise ValueError("Expected the native archive test executable")
+    subprocess.run([str(TEST_EXECUTABLE), "--verify-archive", str(ARCHIVE), version], check=True)
+    with zipfile.ZipFile(ARCHIVE) as archive:
         original = [(item.filename, archive.read(item), item.external_attr >> 16) for item in archive.infolist()]
     with tempfile.TemporaryDirectory(prefix="everon-zip-test-") as directory:
         root = Path(directory)
         first = original[0]
         for name, replacement in (
             ("traversal", ("../outside", first[1], first[2])),
-            ("absolute", ("/tmp/outside", first[1], first[2])),
+            ("absolute", ("/everon-rejected-entry", first[1], first[2])),
             ("symlink", (first[0], b"../../outside", stat.S_IFLNK | 0o777)),
             ("unexpected", (PREFIX+"Contents/unexpected", first[1], first[2])),
             ("duplicate", original[1]),
         ):
             candidate = root / (name+".zip")
             write_zip(candidate, [replacement, *original[1:]])
-            subprocess.run([executable, "--reject-archive", str(candidate), version], check=True)
-        raw = package_path.read_bytes()
+            subprocess.run([str(TEST_EXECUTABLE), "--reject-archive", str(candidate), version], check=True)
+        raw = ARCHIVE.read_bytes()
         for name, offset in (("bad-local-crc", 14), ("bad-local-name", 30), ("bad-central-offset", len(raw)-6)):
             changed = bytearray(raw)
             changed[offset] ^= 1
             candidate = root / (name+".zip")
             candidate.write_bytes(changed)
-            subprocess.run([executable, "--reject-archive", str(candidate), version], check=True)
+            subprocess.run([str(TEST_EXECUTABLE), "--reject-archive", str(candidate), version], check=True)
         candidate = root / "truncated.zip"
         candidate.write_bytes(raw[:-1])
-        subprocess.run([executable, "--reject-archive", str(candidate), version], check=True)
+        subprocess.run([str(TEST_EXECUTABLE), "--reject-archive", str(candidate), version], check=True)
     print("Real package extraction and malformed archive tests passed")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test", action="store_true")
-    parser.add_argument("paths", nargs="+")
     args = parser.parse_args()
-    if args.test and len(args.paths) == 3:
-        test(args.paths[0], Path(args.paths[1]), args.paths[2])
-    elif not args.test and len(args.paths) == 2:
-        package(Path(args.paths[0]), Path(args.paths[1]))
+    if args.test:
+        test()
     else:
-        parser.error("Expected app and output, or --test executable archive version")
+        package(APP, ARCHIVE)
