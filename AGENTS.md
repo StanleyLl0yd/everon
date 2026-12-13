@@ -495,7 +495,7 @@ The final goal is a codebase containing only the complexity required to implemen
 - When a version is ready for publication, set `.github/release-request` to exactly its release tag (for example `v3.0.1`) through a normal protected pull request. Never change this file as part of routine development or an incomplete version bump.
 - The Build workflow dispatches Release only on a successful default-branch push that changes the request file and matches the source version. Release checks the expected exact commit and repeats its existing build, tests, payload and publication verification.
 - Existing releases and protected version tags must never be replaced. If a release request is stale or publication fails, inspect the actual state before retrying; do not bypass protections or fabricate a new version.
-- Manual Release dispatch remains supported as a fallback. Do not request or introduce additional long-lived credentials for dispatch.
+- Manual Release dispatch remains supported as a fallback. An explicitly authorized production signing dry-run may also be requested through a protected PR changing `.github/update-signing-dry-run-request` to the current source version and unchanged release-request tag. After all Build jobs pass on main, dispatch the existing Release workflow with `dry_run=true` and exact main SHA. Never combine dry-run and release requests in one commit; dry-run must not publish metadata, tags or releases. Do not request or introduce additional long-lived credentials for dispatch.
 - Confirm successful release publication, tag target, executable checksum and required assets before reporting a release as complete. Report actual blockers and unperformed checks.
 
 ## Windows ARM64 hosted Shell limitation

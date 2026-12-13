@@ -1,6 +1,6 @@
 # Update key rotation proposal — deferred
 
-Status: deferred by owner decision on 2026-12-10. Retain the single RSA-3072 key for 3.3.0; this is a future design option, not an implementation task or release blocker. No change to production trust anchors, wire protocol, signing environment or release workflow authorization. Preserve independent encrypted offline backups and the required owner-run production signing dry-run.
+Status: deferred by owner decision on 2026-12-10. Retain the single RSA-3072 key for 3.3.0; this is a future design option, not an implementation task or release blocker. No change to production trust anchors, wire protocol, signing environment or release workflow authorization. Preserve independent encrypted offline backups and the required authorized production signing dry-run.
 
 ## Availability and compromise are different
 
