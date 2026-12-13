@@ -24,7 +24,7 @@ It's a small native app for Windows and macOS that lives in your system tray or 
 
 ## Get Everon
 
-**Version 3.2.0** — choose the build for your computer.
+**Version 3.3.0** — choose the build for your computer.
 
 | Platform | Download |
 | --- | --- |
