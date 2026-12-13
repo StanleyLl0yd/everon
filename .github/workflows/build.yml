@@ -127,13 +127,30 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - name: Dispatch only a newly requested version
+      - name: Dispatch only a new protected release or dry-run request
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          if git diff --quiet HEAD^ HEAD -- .github/update-signing-dry-run-request; then
+            :
+          else
+            [[ "$?" == 1 ]]
+            [[ -f .github/update-signing-dry-run-request ]] || { echo "Dry-run request removed"; exit 0; }
+            git diff --quiet HEAD^ HEAD -- .github/release-request || { echo "Conflicting release and dry-run requests" >&2; exit 1; }
+            tag=$(cat .github/update-signing-dry-run-request)
+            major=$(awk '$1 == "#define" && $2 == "VER_MAJOR" {print $3}' src/Version.h)
+            minor=$(awk '$1 == "#define" && $2 == "VER_MINOR" {print $3}' src/Version.h)
+            patch=$(awk '$1 == "#define" && $2 == "VER_PATCH" {print $3}' src/Version.h)
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ "$tag" == "v$major.$minor.$patch" && "$tag" == "$(cat .github/release-request)" ]] || { echo "Dry-run request does not match source and existing release request" >&2; exit 1; }
+            current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+            [[ "$current" == "$GITHUB_SHA" ]] || { echo "Main advanced; refusing stale dry-run request" >&2; exit 1; }
+            gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f expected_sha="$GITHUB_SHA" -f dry_run=true
+            exit 0
+          fi
           if git diff --quiet HEAD^ HEAD -- .github/release-request; then
             echo "No new release request"
             exit 0
