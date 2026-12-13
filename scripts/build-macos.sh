@@ -20,7 +20,18 @@ for icon in Everon-menu.png Everon-menu-off.png; do
     sips -g pixelWidth -g pixelHeight "$app/Contents/Resources/$icon"
 done
 for lang in en ru fr de it es; do
-    plutil -lint "$app/Contents/Resources/$lang.lproj/Localizable.strings"
+    case "$lang" in
+        en) update_label='Check for updates daily' ;;
+        ru) update_label='Проверять обновления раз в сутки' ;;
+        fr) update_label='Rechercher les mises à jour chaque jour' ;;
+        de) update_label='Täglich nach Updates suchen' ;;
+        it) update_label='Cerca aggiornamenti ogni giorno' ;;
+        es) update_label='Buscar actualizaciones a diario' ;;
+        *) echo "Unsupported locale: $lang" >&2; exit 1 ;;
+    esac
+    strings="$app/Contents/Resources/$lang.lproj/Localizable.strings"
+    plutil -lint "$strings"
+    [[ "$(plutil -extract settings_auto_update raw -o - "$strings")" == "$update_label" ]]
     diff <(sed -n 's/^"\([^"]*\)".*/\1/p' macos/resources/en.lproj/Localizable.strings | sort) <(sed -n 's/^"\([^"]*\)".*/\1/p' "$app/Contents/Resources/$lang.lproj/Localizable.strings" | sort)
 done
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
@@ -28,11 +39,16 @@ cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 codesign --force --sign - "$app"
 codesign --verify --strict --verbose=2 "$app"
 codesign -dv --verbose=4 "$app" 2>&1 | grep 'Signature=adhoc'
+if "$binary" --everon-update-helper-v1; then
+    echo "Unbound update helper unexpectedly accepted" >&2
+    exit 1
+fi
 if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${RUNNER_OS:-}" == macOS ]]; then
     bash scripts/test-macos-lifecycle.sh "$app"
 fi
 mkdir -p build-macos/release
-ditto -c -k --keepParent "$app" build-macos/release/Everon-macOS-universal.zip
+python3 scripts/package-macos-update.py
+python3 scripts/package-macos-update.py --test
 (cd build-macos/release && shasum -a 256 Everon-macOS-universal.zip > Everon-macOS-universal.zip.sha256)
 verify_dir="$(mktemp -d)"
 trap 'rm -rf "$verify_dir"' EXIT

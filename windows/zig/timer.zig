@@ -203,9 +203,9 @@ fn reject(_: SystemTime) ?SystemTime {
 
 test "SYSTEMTIME ABI and timer mode registry values" {
     try std.testing.expectEqual(@as(usize, 16), @sizeOf(SystemTime));
-    try std.testing.expectEqual(@as(u32, 2), @intFromEnum(Mode.until_time));
+    try std.testing.expectEqual(@as(u32, 2), @backingInt(Mode.until_time));
     try std.testing.expect((Timer{}).valid());
-    try std.testing.expect(!(Timer{ .mode = @enumFromInt(99) }).valid());
+    try std.testing.expect(!(Timer{ .mode = @fromBackingInt(@intCast(99)) }).valid());
     try std.testing.expect(!(Timer{ .mode = .duration, .duration_minutes = 4 }).valid());
     try std.testing.expect((Timer{ .mode = .duration, .duration_minutes = 5 }).valid());
     try std.testing.expect((Timer{ .mode = .duration, .duration_minutes = 1440 }).valid());
@@ -258,16 +258,16 @@ test "invalid FILETIME deadlines expire without overflow or monotonic restoratio
     try std.testing.expect(!validDeadline(0x8000000000000000));
     try std.testing.expect(validDeadline(std.math.maxInt(i64)));
     try std.testing.expectEqual(infinite, remainingUtc(std.math.maxInt(i64), 0));
-    try std.testing.expectEqual(@as(u32,0), remainingUtc(std.math.maxInt(u64), 0));
-    for ([_]Mode{.duration,.until_time}) |mode| {
+    try std.testing.expectEqual(@as(u32, 0), remainingUtc(std.math.maxInt(u64), 0));
+    for ([_]Mode{ .duration, .until_time }) |mode| {
         var missing: Timer = .{ .mode = mode };
         missing.restoreDeadline();
         try std.testing.expect(missing.expired());
     }
-    for ([_]Mode{.duration,.until_time}) |mode| {
+    for ([_]Mode{ .duration, .until_time }) |mode| {
         var corrupted: Timer = .{ .mode = mode, .end_utc = 0x8000000000000000 };
         corrupted.restoreDeadline();
-        try std.testing.expectEqual(@as(u64,0),corrupted.monotonic_deadline_ms);
+        try std.testing.expectEqual(@as(u64, 0), corrupted.monotonic_deadline_ms);
         try std.testing.expect(corrupted.expired());
     }
     try std.testing.expectEqual(@as(u32, 1), remainingUtc(10001, 10000));

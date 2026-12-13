@@ -3,6 +3,8 @@
 #define IDD_ABOUT                       103
 #define IDD_QUICK_DURATION              104
 #define IDD_QUICK_UNTIL                 105
+#define IDI_EVERON_TRAY                 106
+#define IDI_EVERON_TRAY_OFF             107
 #define IDC_STATIC                      -1
 #define IDC_LANGUAGE_LABEL              1000
 #define IDC_PERIOD_EDIT                 1001
@@ -39,6 +41,8 @@
 #define IDC_QUICK_UNTIL_TIME            1033
 #define IDC_QUICK_UNTIL_HINT            1034
 #define IDC_ABOUT_PRIVACY                1035
+#define IDC_AUTOUPDATE_CHECK            1036
+#define IDM_CHECK_UPDATES               40011
 #define IDM_TOGGLE                      40001
 #define IDM_SETTINGS                    40002
 #define IDM_ABOUT                       40003

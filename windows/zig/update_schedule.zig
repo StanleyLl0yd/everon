@@ -1,0 +1,68 @@
+const std = @import("std");
+
+pub const day_ms: u64 = 86_400_000;
+
+// Reconcile a persisted wall-clock attempt once, then use monotonic elapsed time.
+// Future timestamps are clamped to a single interval, not an indefinite wait.
+pub fn initialDelay(last: u64, now: u64) u64 {
+    if (last == 0) return 0;
+    return day_ms -| (now -| last);
+}
+
+pub const Schedule = struct {
+    due_tick: u64 = 0,
+    running: bool = false,
+    manual: bool = false,
+
+    pub fn restore(self: *Schedule, last: u64, now: u64, tick: u64) void {
+        self.* = .{ .due_tick = tick +| initialDelay(last, now) };
+    }
+    pub fn remaining(self: Schedule, tick: u64) u64 {
+        return self.due_tick -| tick;
+    }
+    pub fn start(self: *Schedule, automatic: bool, manual: bool, tick: u64) bool {
+        if (self.running) {
+            self.manual = self.manual or manual;
+            return false;
+        }
+        if (!manual and (!automatic or self.remaining(tick) != 0)) return false;
+        self.running = true;
+        self.manual = manual;
+        self.due_tick = tick +| day_ms;
+        return true;
+    }
+    pub fn complete(self: *Schedule, tick: u64) bool {
+        if (!self.running) return false;
+        const show_result = self.manual;
+        self.running = false;
+        self.manual = false;
+        self.due_tick = tick +| day_ms;
+        return show_result;
+    }
+    // When the wall clock changes, persist the equivalent last-attempt time.
+    // The in-process deadline is unaffected.
+    pub fn reconciledAttempt(self: Schedule, now: u64, tick: u64) u64 {
+        return now -| (day_ms - @min(day_ms, self.remaining(tick)));
+    }
+};
+
+test "daily schedule persists across restarts and reconciles clocks" {
+    const now: u64 = day_ms * 100;
+    try std.testing.expectEqual(@as(u64, 0), initialDelay(0, now));
+    try std.testing.expectEqual(@as(u64, 0), initialDelay(now - day_ms, now));
+    try std.testing.expectEqual(day_ms - 100, initialDelay(now - 100, now));
+    try std.testing.expectEqual(day_ms, initialDelay(now + day_ms * 10, now));
+    var schedule: Schedule = .{};
+    schedule.restore(now - 100, now, 500);
+    try std.testing.expectEqual(day_ms - 100, schedule.remaining(500));
+    try std.testing.expect(!schedule.start(true, false, 500));
+    try std.testing.expect(!schedule.start(false, false, 500 + day_ms));
+    try std.testing.expect(schedule.start(true, false, 500 + day_ms));
+    try std.testing.expect(!schedule.start(true, true, 500 + day_ms + 1));
+    try std.testing.expect(schedule.complete(500 + day_ms + 20));
+    try std.testing.expectEqual(day_ms, schedule.remaining(500 + day_ms + 20));
+    try std.testing.expectEqual(now - 1000, schedule.reconciledAttempt(now, 500 + day_ms + 1020));
+    try std.testing.expect(schedule.start(false, true, 500 + day_ms + 2000));
+    try std.testing.expect(schedule.complete(500 + day_ms + 2001));
+    try std.testing.expectEqual(day_ms, schedule.remaining(500 + day_ms + 2001));
+}

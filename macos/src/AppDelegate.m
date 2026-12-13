@@ -4,6 +4,11 @@
 #import "Localization.h"
 #import "PowerManager.h"
 #import "RuntimePolicy.h"
+#import "UpdateCheck.h"
+#import "UpdateManifest.h"
+#import "UpdateSchedule.h"
+#import "UpdateInstall.h"
+#import "UpdateStage.h"
 #import <IOKit/ps/IOPowerSources.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 
@@ -23,6 +28,11 @@ static NSString *const EveronPrivacyURL = @"https://stanleyll0yd.github.io/apps/
 @property(nonatomic, strong) PowerManager *powerManager;
 @property(nonatomic, strong) HotkeyManager *hotkeyManager;
 @property(nonatomic, strong) NSTimer *tickTimer;
+@property(nonatomic, strong) NSTimer *updateTimer;
+@property(nonatomic, strong) EveronUpdateSchedule *updateSchedule;
+@property(nonatomic, copy) NSString *pendingUpdateMessage;
+@property(nonatomic, copy) NSDictionary<NSString *, id> *pendingUpdateOffer;
+@property(nonatomic) BOOL installingUpdate;
 @property(nonatomic, strong) NSTimer *keyPressTimer;
 @property(nonatomic, strong) NSDate *timerEnd;
 @property(nonatomic) BOOL enabled;
@@ -41,7 +51,210 @@ static void PowerSourceChanged(void *context) {
     [(__bridge AppDelegate *)context powerChanged:nil];
 }
 
+static uint64_t updateWallMs(void) { return (uint64_t)fmax(0.0, NSDate.date.timeIntervalSince1970 * 1000.0); }
+static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuousNow() * 1000.0); }
+
 @implementation AppDelegate
+
+- (void)armUpdateCheck {
+    [self.updateTimer invalidate];
+    self.updateTimer = nil;
+    if (!self.updateSchedule || self.updateSchedule.running || self.sleeping || self.installingUpdate ||
+        ![NSUserDefaults.standardUserDefaults boolForKey:@"AutoUpdateCheck"]) return;
+    NSTimeInterval delay = fmax(0.01, [self.updateSchedule remainingAt:updateTickMs()] / 1000.0);
+    self.updateTimer = [NSTimer timerWithTimeInterval:delay target:self selector:@selector(dailyUpdateCheck:) userInfo:nil repeats:NO];
+    [NSRunLoop.mainRunLoop addTimer:self.updateTimer forMode:NSRunLoopCommonModes];
+}
+- (void)restoreUpdates {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    uint64_t now = updateWallMs();
+    uint64_t last = [[defaults objectForKey:@"LastUpdateAttemptMs"] isKindOfClass:NSNumber.class] ?
+        [[defaults objectForKey:@"LastUpdateAttemptMs"] unsignedLongLongValue] : 0;
+    self.updateSchedule = [EveronUpdateSchedule new];
+    [self.updateSchedule restoreLast:last now:now tick:updateTickMs()];
+    if (last > now) [defaults setObject:@(now) forKey:@"LastUpdateAttemptMs"];
+    [self armUpdateCheck];
+}
+- (void)dailyUpdateCheck:(NSTimer *)timer {
+    (void)timer;
+    [self startUpdateCheck:NO];
+}
+- (void)checkForUpdates:(id)sender {
+    (void)sender;
+    [self startUpdateCheck:YES];
+}
+- (void)startUpdateCheck:(BOOL)manual {
+    if (self.installingUpdate) return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (![self.updateSchedule startAutomatic:[defaults boolForKey:@"AutoUpdateCheck"] manual:manual tick:updateTickMs()]) {
+        [self armUpdateCheck];
+        return;
+    }
+    [self.updateTimer invalidate];
+    self.updateTimer = nil;
+    [defaults setObject:@(updateWallMs()) forKey:@"LastUpdateAttemptMs"];
+    NSString *current = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    __weak AppDelegate *weakSelf = self;
+    EveronFetchVerifiedUpdate(current, ^(NSDictionary * _Nullable manifest, BOOL checked) {
+        AppDelegate *owner = weakSelf;
+        if (!owner) return;
+        BOOL show = [owner.updateSchedule completeAt:updateTickMs()];
+        [defaults setObject:@(updateWallMs()) forKey:@"LastUpdateAttemptMs"];
+        [owner armUpdateCheck];
+        NSString *version = manifest[@"version"];
+        NSString *notified = [defaults stringForKey:@"LastUpdateNotified"];
+        if (version && (show || ([defaults boolForKey:@"AutoUpdateCheck"] && (!notified || EveronVersionNewer(version, notified))))) {
+            owner.pendingUpdateOffer = manifest;
+            owner.pendingUpdateMessage = [[Localization string:@"update_available"] stringByAppendingString:version];
+        } else if (show) {
+            owner.pendingUpdateOffer = nil;
+            owner.pendingUpdateMessage = [Localization string:checked ? @"update_current" : @"update_failed"];
+        }
+        [owner flushPendingUpdate];
+    });
+}
+- (void)flushPendingUpdate {
+    if (self.dialogOpen || self.sleeping || self.installingUpdate || !self.pendingUpdateMessage) return;
+    NSDictionary *offer = self.pendingUpdateOffer;
+    NSString *version = offer[@"version"];
+    NSString *message = self.pendingUpdateMessage;
+    self.pendingUpdateMessage = nil;
+    self.pendingUpdateOffer = nil;
+    self.dialogOpen = YES;
+    @try {
+        NSAlert *alert = [NSAlert new];
+        alert.icon = NSApp.applicationIconImage;
+        alert.messageText = message;
+        if (version) {
+            NSString *current = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+            NSNumber *size = offer[@"assets"][@"macos-universal"][@"size"];
+            alert.informativeText = [NSString stringWithFormat:@"%@ → %@\n%llu KiB",
+                current, version, (size.unsignedLongLongValue + 1023ULL) / 1024ULL];
+            [alert addButtonWithTitle:[Localization string:@"update_download"]];
+            [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
+            [alert addButtonWithTitle:[Localization string:@"update_release_page"]];
+            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+            NSString *notified = [defaults stringForKey:@"LastUpdateNotified"];
+            if (!notified || EveronVersionNewer(version,notified)) [defaults setObject:version forKey:@"LastUpdateNotified"];
+        } else [alert addButtonWithTitle:[Localization string:@"common_ok"]];
+        [NSApp activateIgnoringOtherApps:YES];
+        NSModalResponse response = [alert runModal];
+        if (version && response == NSAlertThirdButtonReturn) [self openUpdateRelease:version];
+        if (version && response == NSAlertFirstButtonReturn) [self downloadUpdate:offer];
+    } @finally { self.dialogOpen = NO; [self flushPendingUpdate]; }
+}
+
+- (void)openUpdateRelease:(NSString *)version {
+    NSURL *url = [NSURL URLWithString:[@"https://github.com/StanleyLl0yd/everon/releases/tag/v" stringByAppendingString:version]];
+    if (url) [NSWorkspace.sharedWorkspace openURL:url];
+}
+- (void)updateFallback:(NSString *)version {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [Localization string:@"update_install_failed"];
+    [alert addButtonWithTitle:[Localization string:@"update_release_page"]];
+    [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
+    if ([alert runModal] == NSAlertFirstButtonReturn) [self openUpdateRelease:version];
+}
+- (NSAlert *)updateProgress:(NSString *)message cancel:(BOOL)cancel {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = message;
+    if (cancel) [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
+    else {
+        NSButton *button = [alert addButtonWithTitle:[Localization string:@"common_ok"]];
+        button.enabled = NO;
+        button.keyEquivalent = @"";
+    }
+    NSProgressIndicator *progress = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0,0,240,20)];
+    progress.indeterminate = YES;
+    progress.style = NSProgressIndicatorStyleBar;
+    [progress startAnimation:nil];
+    alert.accessoryView = progress;
+    return alert;
+}
+- (void)downloadUpdate:(NSDictionary<NSString *, id> *)offer {
+    NSString *current = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    NSString *version = offer[@"version"];
+    if (self.installingUpdate || !version) return;
+    self.installingUpdate = YES;
+    [self.updateTimer invalidate];
+    self.updateTimer = nil;
+    @try {
+        NSAlert *progress = [self updateProgress:[Localization string:@"update_downloading"] cancel:YES];
+        __block BOOL done = NO, cancelled = NO;
+        __block NSURL *stage = nil;
+        NSURLSessionDataTask *task = EveronDownloadVerifiedUpdate(offer, current, ^(NSData * _Nullable data) {
+            if (cancelled || !data) {
+                done = YES;
+                if (!cancelled) [NSApp stopModalWithCode:NSModalResponseOK];
+                return;
+            }
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                NSURL *prepared = EveronStageUpdate(offer, data, current);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (cancelled) {
+                        if (prepared) [NSFileManager.defaultManager removeItemAtURL:prepared error:NULL];
+                        done = YES;
+                        return;
+                    }
+                    stage = prepared;
+                    done = YES;
+                    [NSApp stopModalWithCode:NSModalResponseOK];
+                });
+            });
+        });
+        (void)[progress runModal];
+        if (!done) {
+            cancelled = YES;
+            [task cancel];
+            // Keep the transaction busy until the cancelled task or staging
+            // worker finishes. It cannot stop a later, unrelated modal dialog.
+            while (!done) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+            return;
+        }
+        if (!stage) { [self updateFallback:version]; return; }
+        NSAlert *confirm = [NSAlert new];
+        confirm.messageText = [Localization string:@"update_install_confirm"];
+        [confirm addButtonWithTitle:[Localization string:@"update_install_restart"]];
+        [confirm addButtonWithTitle:[Localization string:@"common_cancel"]];
+        if ([confirm runModal] != NSAlertFirstButtonReturn) {
+            [NSFileManager.defaultManager removeItemAtURL:stage error:NULL];
+            return;
+        }
+        [self persistState];
+        if (![NSUserDefaults.standardUserDefaults synchronize]) {
+            [NSFileManager.defaultManager removeItemAtURL:stage error:NULL];
+            [self updateFallback:version];
+            return;
+        }
+        NSAlert *preparing = [self updateProgress:[Localization string:@"update_preparing"] cancel:NO];
+        __block BOOL authorized = NO, completed = NO;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            BOOL accepted = EveronStartUpdateHelper(stage);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                authorized = accepted;
+                completed = YES;
+                [NSApp stopModalWithCode:NSModalResponseOK];
+            });
+        });
+        // Do not permit a second installation or a premature process exit
+        // between helper authorization and the controlled restart.
+        while (!completed) (void)[preparing runModal];
+        if (!authorized) {
+            [NSFileManager.defaultManager removeItemAtURL:stage error:NULL];
+            [self updateFallback:version];
+            return;
+        }
+        self.installingUpdate = NO;
+        [NSApp terminate:nil];
+    } @finally {
+        self.installingUpdate = NO;
+        [self armUpdateCheck];
+    }
+}
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    (void)sender;
+    return self.installingUpdate ? NSTerminateCancel : NSTerminateNow;
+}
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
@@ -51,6 +264,7 @@ static void PowerSourceChanged(void *context) {
         @"Enabled": @NO,
         @"KeepDisplayAwake": @NO,
         @"NotifyOnToggle": @NO,
+        @"AutoUpdateCheck": @YES,
         @"KeyPress": @0,
         @"KeyPressInterval": @60,
         @"LaunchAtLogin": @NO,
@@ -127,10 +341,13 @@ static void PowerSourceChanged(void *context) {
     self.powerSource = IOPSNotificationCreateRunLoopSource(PowerSourceChanged, (__bridge void *)self);
     if (self.powerSource) CFRunLoopAddSource(CFRunLoopGetMain(), self.powerSource, kCFRunLoopCommonModes);
     [self refreshRuntime];
+    [self restoreUpdates];
+    if (self.statusItem.button) EveronAcknowledgeUpdateReady();
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
+    [self.updateTimer invalidate];
     [self.tickTimer invalidate];
     [self.keyPressTimer invalidate];
     [NSNotificationCenter.defaultCenter removeObserver:self];
@@ -192,6 +409,9 @@ static void PowerSourceChanged(void *context) {
                                             keyEquivalent:@""];
     about.target = self;
     [menu addItem:about];
+    NSMenuItem *updates = [[NSMenuItem alloc] initWithTitle:[Localization string:@"menu_updates"] action:@selector(checkForUpdates:) keyEquivalent:@""];
+    updates.target = self;
+    [menu addItem:updates];
     [menu addItem:NSMenuItem.separatorItem];
 
     NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:[Localization string:@"menu_quit"]
@@ -326,11 +546,17 @@ static void PowerSourceChanged(void *context) {
         [self persistState];
     }
     [self refreshRuntime];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (self.updateSchedule && [defaults objectForKey:@"LastUpdateAttemptMs"])
+        [defaults setObject:@([self.updateSchedule reconciledAttemptAt:updateWallMs() tick:updateTickMs()]) forKey:@"LastUpdateAttemptMs"];
+    [self armUpdateCheck];
 }
 
 - (void)willSleep:(NSNotification *)notification {
     (void)notification;
     self.sleeping = YES;
+    [self.updateTimer invalidate];
+    self.updateTimer = nil;
     [self.keyPressTimer invalidate];
     self.keyPressTimer = nil;
     [self.tickTimer invalidate];
@@ -341,6 +567,8 @@ static void PowerSourceChanged(void *context) {
     (void)notification;
     self.sleeping = NO;
     [self refreshRuntime];
+    [self armUpdateCheck];
+    [self flushPendingUpdate];
 }
 
 - (void)persistState {
@@ -390,7 +618,7 @@ static void PowerSourceChanged(void *context) {
         return;
     }
     [self startTimerForMinutes:minutes];
-    } @finally { self.dialogOpen = NO; }
+    } @finally { self.dialogOpen = NO; [self flushPendingUpdate]; }
 }
 
 - (void)showUntilTimer:(id)sender {
@@ -421,7 +649,7 @@ static void PowerSourceChanged(void *context) {
     [defaults setInteger:time.hour forKey:@"TimerHour"];
     [defaults setInteger:time.minute forKey:@"TimerMinute"];
     [self setEnabled:YES clearTimer:YES notify:YES];
-    } @finally { self.dialogOpen = NO; }
+    } @finally { self.dialogOpen = NO; [self flushPendingUpdate]; }
 }
 
 - (void)tick:(NSTimer *)timer {
@@ -494,6 +722,8 @@ static void PowerSourceChanged(void *context) {
     display.state = [defaults boolForKey:@"KeepDisplayAwake"] ? NSControlStateValueOn : NSControlStateValueOff;
     NSButton *notifications = [NSButton checkboxWithTitle:[Localization string:@"settings_notifications"] target:nil action:nil];
     notifications.state = [defaults boolForKey:@"NotifyOnToggle"] ? NSControlStateValueOn : NSControlStateValueOff;
+    NSButton *autoUpdates = [NSButton checkboxWithTitle:[Localization string:@"settings_auto_update"] target:nil action:nil];
+    autoUpdates.state = [defaults boolForKey:@"AutoUpdateCheck"] ? NSControlStateValueOn : NSControlStateValueOff;
     NSButton *login = [NSButton checkboxWithTitle:[Localization string:@"settings_launch_login"] target:nil action:nil];
     SMAppServiceStatus loginStatus = SMAppService.mainAppService.status;
     BOOL oldLogin = loginStatus == SMAppServiceStatusEnabled || loginStatus == SMAppServiceStatusRequiresApproval;
@@ -534,6 +764,7 @@ static void PowerSourceChanged(void *context) {
     NSGridView *grid = [NSGridView gridViewWithViews:@[
         @[[NSTextField labelWithString:@""], display],
         @[[NSTextField labelWithString:@""], notifications],
+        @[[NSTextField labelWithString:@""], autoUpdates],
         @[[NSTextField labelWithString:@""], login],
         @[[NSTextField labelWithString:@""], saver],
         @[[NSTextField labelWithString:@""], battery],
@@ -547,7 +778,7 @@ static void PowerSourceChanged(void *context) {
     ]];
     grid.rowSpacing = 8;
     grid.columnSpacing = 12;
-    grid.frame = NSMakeRect(0, 0, 440, 350);
+    grid.frame = NSMakeRect(0, 0, 440, 380);
     alert.accessoryView = grid;
     [NSApp activateIgnoringOtherApps:YES];
 
@@ -598,6 +829,8 @@ static void PowerSourceChanged(void *context) {
 
     [defaults setBool:display.state == NSControlStateValueOn forKey:@"KeepDisplayAwake"];
     [defaults setBool:notifications.state == NSControlStateValueOn forKey:@"NotifyOnToggle"];
+    [defaults setBool:autoUpdates.state == NSControlStateValueOn forKey:@"AutoUpdateCheck"];
+    [self armUpdateCheck];
     [defaults setBool:newLogin forKey:@"LaunchAtLogin"];
     [defaults setInteger:keyPress.indexOfSelectedItem forKey:@"KeyPress"];
     [defaults setInteger:intervalValue forKey:@"KeyPressInterval"];
@@ -616,7 +849,7 @@ static void PowerSourceChanged(void *context) {
     self.keyPressTimer = nil;
     [self refreshRuntime];
     [self rebuildMenu];
-    } @finally { self.dialogOpen = NO; }
+    } @finally { self.dialogOpen = NO; [self flushPendingUpdate]; }
 }
 
 - (BOOL)setLaunchAtLogin:(BOOL)enabled {
@@ -655,7 +888,7 @@ static void PowerSourceChanged(void *context) {
     } else if (response == NSAlertThirdButtonReturn) {
         [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:EveronPrivacyURL]];
     }
-    } @finally { self.dialogOpen = NO; }
+    } @finally { self.dialogOpen = NO; [self flushPendingUpdate]; }
 }
 
 - (void)notify:(NSString *)message {

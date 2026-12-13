@@ -52,9 +52,15 @@ On Windows, click the sun icon to open settings or right-click for quick actions
 
 Moving your portable Windows EXE? Re-enable autostart if you use it, so Windows knows where to find it.
 
+## Updates in 3.3.0
+
+Install 3.3.0 manually from the official release to get the built-in updater. Use **Check for updates** in the tray or menu bar to review a newer stable version and its download size, or open the official release notes. Automatic checks are enabled by default and contact `api.github.com` over HTTPS once per 24 hours while Everon is open (including first launch or a missed check at startup/resume). Disable **Check for updates daily** in Settings to stop automatic checks; manual checks remain available. Checking a newer version also retrieves signed metadata from GitHub. Application binaries are downloaded and installed only on explicit user action.
+
+Everon verifies signed update metadata and the exact platform download before replacing the app. It preserves settings and an active timer and attempts to restore the previous version if startup fails. If the current location cannot be updated safely, download the new version manually. On macOS, use a writable, user-owned application location and follow normal Gatekeeper prompts.
+
 ## Quiet by design
 
-Everon works with native operating-system power controls. It doesn't need an online account, a cloud service or a large runtime framework. Your preferences stay on your computer.
+Everon works with native operating-system power controls. It doesn't need an online account, a cloud service or a large runtime framework. Your preferences stay on your computer. Update checks use the public GitHub Releases service, which receives ordinary connection information such as your IP address and request headers. Everon does not send your settings or an account identifier, and does not include analytics or telemetry. No update requests are made while the app is closed.
 
 It prevents automatic sleep; it does not override manual lock, sleep, shutdown or organizational security policies. Your computer should still listen to you, not the other way around.
 

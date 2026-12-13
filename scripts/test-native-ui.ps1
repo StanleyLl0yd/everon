@@ -444,22 +444,32 @@ function Assert-Language($process, [IntPtr]$dialog, [int]$index, [string]$label)
 function Test-LanguageAutoStart($process, [IntPtr]$window, [string]$exe) {
     $dialog = Open-OwnedSettings $process $window
     $labels = @('Language:','Язык:','Langue:','Sprache:','Lingua:','Idioma:')
+    $updateLabels = @('Check for updates daily','Проверять обновления раз в сутки','Rechercher les mises à jour chaque jour','Täglich nach Updates suchen','Cerca aggiornamenti ogni giorno','Buscar actualizaciones a diario')
     for ($i=0; $i -lt $labels.Count; $i++) {
         Assert-Language $process $dialog $i $labels[$i]
+        if ([EveronRuntimeProbe]::ReadText($dialog,1036,$process.Id) -cne $updateLabels[$i] -or
+            [EveronRuntimeProbe]::Checked($dialog,1036,$process.Id)) { throw "Incorrect localized update opt-out: $i" }
     }
+    if (-not [EveronRuntimeProbe]::SetChecked($dialog,1036,$process.Id,$true) -or
+        -not [EveronRuntimeProbe]::Checked($dialog,1036,$process.Id)) { throw 'Cannot stage update opt-in' }
     if (-not [EveronRuntimeProbe]::SetChecked($dialog,1004,$process.Id,$true)) { throw 'Cannot stage autostart' }
     Close-OwnedSettings $process $window $dialog $false
     if ((Get-ItemPropertyValue $key -Name Language) -ne 'en' -or
+        (Get-ItemPropertyValue $key -Name AutoUpdateCheck) -ne 0 -or
         ((Test-Path $run) -and 'Everon' -in @((Get-Item $run).GetValueNames()))) {
         throw 'Cancel persisted staged language or autostart'
     }
     $dialog = Open-OwnedSettings $process $window
     if ([EveronRuntimeProbe]::ReadText($dialog,1000,$process.Id) -cne 'Language:' -or
-        [EveronRuntimeProbe]::Checked($dialog,1004,$process.Id)) { throw 'Cancelled language/autostart leaked into live settings' }
+        [EveronRuntimeProbe]::Checked($dialog,1004,$process.Id) -or
+        [EveronRuntimeProbe]::Checked($dialog,1036,$process.Id)) { throw 'Cancelled settings leaked into live settings' }
     Assert-Language $process $dialog 3 'Sprache:'
+    if (-not [EveronRuntimeProbe]::SetChecked($dialog,1036,$process.Id,$true) -or
+        -not [EveronRuntimeProbe]::SetChecked($dialog,1036,$process.Id,$false) -or
+        [EveronRuntimeProbe]::Checked($dialog,1036,$process.Id)) { throw 'Cannot disable automatic updates' }
     if (-not [EveronRuntimeProbe]::SetChecked($dialog,1004,$process.Id,$true)) { throw 'Cannot enable autostart' }
     Close-OwnedSettings $process $window $dialog $true
-    if ((Get-ItemPropertyValue $key -Name Language) -ne 'de') { throw 'Accepted language not persisted' }
+    if ((Get-ItemPropertyValue $key -Name Language) -ne 'de' -or (Get-ItemPropertyValue $key -Name AutoUpdateCheck) -ne 0) { throw 'Accepted language/update opt-out not persisted' }
     $command = Get-ItemPropertyValue $run -Name Everon
     if ($command -ne ('"' + $exe + '"')) { throw 'Autostart command is not the exact quoted executable path' }
     $dialog = Open-OwnedSettings $process $window
@@ -479,7 +489,7 @@ function Test-LanguageAutoStart($process, [IntPtr]$window, [string]$exe) {
     $dialog = Open-OwnedSettings $process $window
     if ([EveronRuntimeProbe]::Checked($dialog,1004,$process.Id)) { throw 'Externally disabled autostart not reflected' }
     Close-OwnedSettings $process $window $dialog $false
-    return [ordered]@{ allSixNativeLabels='PASS'; cancel='PASS'; accept='PASS'; quotedPath='PASS'; disable='PASS'; externalRefresh='PASS' }
+    return [ordered]@{ allSixNativeLabels='PASS'; allSixUpdateOptOutLabels='PASS'; updateOptOut='PASS'; cancel='PASS'; accept='PASS'; quotedPath='PASS'; disable='PASS'; externalRefresh='PASS' }
 }
 
 function Wait-OwnedTray($process, [IntPtr]$window) {
@@ -536,7 +546,7 @@ function Test-TimerLifecycle([string]$exe) {
             } else {
                 [DateTime]::UtcNow.AddMinutes(-1).ToFileTimeUtc()
             }
-            foreach ($value in @('VkKey','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications')) {
+            foreach ($value in @('VkKey','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','AutoUpdateCheck')) {
                 New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
             }
             New-ItemProperty $key -Name Hotkey -Value '0,0,0' -PropertyType String -Force | Out-Null
@@ -636,7 +646,7 @@ function Invoke-OwnedMenuItem($process, [IntPtr]$window, [string]$name) {
         $commands = @{
             'Enable'=40001; 'Disable'=40001; 'Settings'=40002; 'About'=40003; 'Exit'=40004
             '15 minutes'=40005; '30 minutes'=40006; '1 hour'=40007; '2 hours'=40008
-            'Until time...'=40009; 'Custom...'=40010
+            'Until time...'=40009; 'Custom...'=40010; 'Check for updates...'=40011
         }
         if (-not $commands.ContainsKey($name) -or
             -not [EveronRuntimeProbe]::PostMessageW($main,0x8001,[UIntPtr]$commands[$name],[IntPtr]0x1007b)) {
@@ -809,7 +819,7 @@ function Test-TrayHotkeyLifecycle([string]$exe) {
         if ($null -eq $hotkey) { throw 'No supported test hotkey available in runner session' }
         $result.hotkey = "$($hotkey.mod),$($hotkey.vk)"
         $result.checks.preflightAvailable = 'PASS'
-        foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled')) {
+        foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','AutoUpdateCheck','Enabled')) {
             New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
         }
         New-ItemProperty $key -Name TimerEndUtc -Value 0 -PropertyType QWord -Force | Out-Null
@@ -893,7 +903,7 @@ function Measure-Idle($process, [IntPtr]$window) {
 }
 function Measure-Runtime($exe) {
     $result = [ordered]@{status='FAIL'; cycles=40; idleSecondsPerState=30}
-    foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled')) {
+    foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','AutoUpdateCheck','Enabled')) {
         New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
     }
     New-ItemProperty $key -Name TimerEndUtc -Value 0 -PropertyType QWord -Force | Out-Null
@@ -986,14 +996,14 @@ try {
             if ($original.Split($declaration,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected Shell boundary' }
             $replacement = 'fn Shell_NotifyIconW(action: u32, data: *Notify) callconv(.c) i32 { return if (data.size == @sizeOf(Notify) and action <= 4) 1 else 0; }'
             $original = $original.Replace($declaration,$replacement)
-            $selection = 'const command = TrackPopupMenu(menu_handle,0x182,point.x,point.y,0,owner,null);'
+            $selection = 'const command = TrackPopupMenu(menu_handle, a.TPM_RIGHTBUTTON | a.TPM_NONOTIFY | a.TPM_RETURNCMD, point.x, point.y, 0, owner, null);'
             if ($original.Split($selection,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected popup selection boundary' }
             $original = $original.Replace($selection,'const command = testMenuSelection(menu_handle,test_selection);')
             $original += @'
 
 pub var test_selection: u32 = 0;
 fn testMenuSelection(menu_handle: H, selected: u32) i32 {
-    if (selected < 40001 or selected > 40010) return 0;
+    if (selected < 40001 or selected > 40011) return 0;
     const count = GetMenuItemCount(menu_handle);
     if (count < 1 or count > 64) return 0;
     var index: i32 = 0;
@@ -1014,12 +1024,12 @@ fn testMenuSelection(menu_handle: H, selected: u32) i32 {
             [IO.File]::WriteAllText($traySource,$original)
             $mainSource = Join-Path $testRoot 'zig/main.zig'
             $main = [IO.File]::ReadAllText($mainSource)
-            $anchor = 'const selected = app.tray.menu(app.settings,app.paused,app.power.display,owner);'
+            $anchor = 'const selected = app.tray.menu(app.settings, app.paused, app.power.display, owner);'
             if ($main.Split($anchor,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected menu command boundary' }
             $main = $main.Replace($anchor,'tr.test_selection = @truncate(wp); ' + $anchor)
             [IO.File]::WriteAllText($mainSource,$main)
             $exe = Join-Path $testRoot 'Everon.exe'
-            $flags = @('-target','aarch64-windows.win10','-O','ReleaseSafe','-lkernel32','-luser32','-ladvapi32','-lshell32','-lgdi32','-lcomctl32')
+            $flags = @('-target','aarch64-windows.win10','-O','ReleaseSafe','-lkernel32','-luser32','-ladvapi32','-lshell32','-lgdi32','-lcomctl32','-lbcrypt','-lwinhttp')
             & zig build-exe (Join-Path $testRoot 'zig/main.zig') src/app.rc src/app.manifest @flags -fstrip --subsystem windows "-femit-bin=$exe"
             if ($LASTEXITCODE -ne 0) { throw 'Disposable Shell-boundary test build failed' }
             if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -eq $releaseHash) { throw 'Test executable must differ from release' }
@@ -1031,7 +1041,7 @@ fn testMenuSelection(menu_handle: H, selected: u32) i32 {
     }
 
     if (-not $hadKey) { New-Item -Path $key | Out-Null }
-    foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled')) {
+    foreach ($value in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','AutoUpdateCheck','Enabled')) {
         New-ItemProperty $key -Name $value -Value 0 -PropertyType DWord -Force | Out-Null
     }
     New-ItemProperty $key -Name PeriodSec -Value 59 -PropertyType DWord -Force | Out-Null
@@ -1083,7 +1093,7 @@ fn testMenuSelection(menu_handle: H, selected: u32) i32 {
     }
     # Never remove the existing Tests subkey; only the disposable profile values.
     if (Test-Path $key) {
-        foreach ($name in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','Enabled','Hotkey','PeriodSec','Language','AllowDisplayOnBattery','TimerDuration','TimerUntilTime','TimerEndUtc')) {
+        foreach ($name in @('VkKey','TimerMode','KeepDisplayOn','RespectBatterySaver','ShowToggleNotifications','AutoUpdateCheck','Enabled','Hotkey','PeriodSec','Language','AllowDisplayOnBattery','TimerDuration','TimerUntilTime','TimerEndUtc')) {
             if ($name -in @((Get-Item $key).GetValueNames())) { Remove-ItemProperty $key -Name $name }
         }
         if (-not $hadKey -and @(Get-ChildItem $key).Count -eq 0) { Remove-Item $key }

@@ -189,7 +189,7 @@ fn observeInput(count: u32, inputs: [*]const Input, size: i32) callconv(.c) u32 
 }
 
 test "partial synthetic input attempts a matching key release and reports failure" {
-    for ([_]u32{0,1,2}) |count| {
+    for ([_]u32{ 0, 1, 2 }) |count| {
         input_calls = 0;
         input_recovery = false;
         input_valid = false;
@@ -202,5 +202,5 @@ test "partial synthetic input attempts a matching key release and reports failur
     input_calls = 0;
     try std.testing.expect(sendKeyWith(0, observeInput));
     try std.testing.expect(!sendKeyWith(0x7d, observeInput));
-    try std.testing.expectEqual(@as(u32,0), input_calls);
+    try std.testing.expectEqual(@as(u32, 0), input_calls);
 }
