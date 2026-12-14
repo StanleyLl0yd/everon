@@ -1,4 +1,5 @@
 const std = @import("std");
+const a = @import("win32.zig");
 const w = std.unicode.utf8ToUtf16LeStringLiteral;
 pub const version = "3.3.2";
 pub const Language = enum(u8) { english, russian, french, german, italian, spanish };
@@ -167,12 +168,12 @@ const strings = blk: {
 extern "kernel32" fn GetUserDefaultUILanguage() callconv(.c) u16;
 
 pub fn detect() Language {
-    return switch (GetUserDefaultUILanguage() & 0x3ff) {
-        0x19 => .russian,
-        0x0c => .french,
-        0x07 => .german,
-        0x10 => .italian,
-        0x0a => .spanish,
+    return switch (GetUserDefaultUILanguage() & a.PRIMARY_LANG_ID_MASK) {
+        a.LANG_RUSSIAN => .russian,
+        a.LANG_FRENCH => .french,
+        a.LANG_GERMAN => .german,
+        a.LANG_ITALIAN => .italian,
+        a.LANG_SPANISH => .spanish,
         else => .english,
     };
 }
