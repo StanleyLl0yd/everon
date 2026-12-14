@@ -7,6 +7,14 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## 3.3.1
+
+- Maintenance release following a complete two-pass review of the Windows and macOS codebase, build and release tooling, tests and resources.
+- Simplify equivalent Windows timer handlers and updater staging error cleanup, and consolidate macOS timer activation and fixed ZIP/Mach-O parsing logic without changing intended behavior.
+- Remove unreachable update-prompt translations while preserving all six supported languages; update build and release documentation.
+- Preserve the existing publisher trust anchor, signed update format, security checks, settings, active timers and rollback behavior. Native CI and SonarCloud verification passed for the reviewed refactoring; existing hosted Shell and physical acceptance limitations remain.
+- Eligible installations of 3.3.0 can use the built-in updater to install this release. Manual downloads remain available.
+
 ## 3.3.0
 
 - Check for stable updates on Windows x64, Windows ARM64 and macOS Universal 2. Daily checks are enabled by default and contact `api.github.com` over HTTPS once per 24 hours while the app is open. Disable automatic checks in Settings; manual checks remain available. GitHub receives ordinary connection information; no settings, account identifier or telemetry are sent by Everon.
