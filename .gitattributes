@@ -1,1 +1,2 @@
 windows/zig/*.zig text eol=lf
+windows/zig/update_public_key.hex text eol=lf
