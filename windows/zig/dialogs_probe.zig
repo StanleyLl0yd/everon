@@ -6,7 +6,7 @@ const tm = @import("timer.zig");
 const l = @import("localization.zig");
 const H = a.Handle;
 const w = a.w;
-const Controls = extern struct { size: u32 = 8, flags: u32 = 0xc100 };
+const Controls = extern struct { size: u32 = 8, flags: u32 = a.ICC_DATE_CLASSES | a.ICC_STANDARD_CLASSES | a.ICC_LINK_CLASS };
 const EnumProc = *const fn (H, isize) callconv(.c) i32;
 const ThreadProc = *const fn (?*anyopaque) callconv(.c) u32;
 extern "kernel32" fn GetModuleHandleW(?a.Wide) callconv(.c) H;

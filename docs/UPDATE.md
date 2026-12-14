@@ -54,4 +54,4 @@ All original release-binary lifecycle/PE gates and both non-elevated native sign
 
 ## Acceptance evidence
 
-Windows acceptance uses `scripts/test-windows-update.ps1` and the independent native transaction fixture; macOS uses `scripts/test-macos-update.py`. Test trust anchors are ephemeral and restricted to disposable source copies. See [acceptance evidence log](UPDATE-ACCEPTANCE-LOG.md) for historical CI results and known limitations.
+Windows acceptance uses `scripts/test-windows-update.ps1` and the independent native transaction fixture; macOS uses `scripts/test-macos-update.py`. Test trust anchors are ephemeral and restricted to disposable source copies. See [acceptance evidence log](UPDATE-ACCEPTANCE-LOG.md) for historical CI results and known limitations, and [manual update acceptance](UPDATE-MANUAL-ACCEPTANCE.md) for safe owner-run checks on real Windows systems.

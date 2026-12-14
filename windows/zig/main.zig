@@ -26,7 +26,7 @@ const WndClass = extern struct {
     name: a.Wide,
 };
 const Msg = extern struct { hwnd: H, message: u32, wp: usize, lp: isize, time: u32, point: a.Point, private: u32 };
-const Controls = extern struct { size: u32 = 8, flags: u32 = 0xc100 };
+const Controls = extern struct { size: u32 = 8, flags: u32 = a.ICC_DATE_CLASSES | a.ICC_STANDARD_CLASSES | a.ICC_LINK_CLASS };
 extern "kernel32" fn GetModuleHandleW(?a.Wide) callconv(.c) H;
 extern "kernel32" fn CreateMutexW(?*anyopaque, i32, a.Wide) callconv(.c) H;
 extern "kernel32" fn GetLastError() callconv(.c) u32;
@@ -62,19 +62,16 @@ const refresh_timer = 3;
 const retry_timer = 4;
 const update_timer = 5;
 const update_finish_timer = 6;
-const update_done = 0x8003;
+const update_done = a.WM_APP + 3;
+comptime {
+    if (update_done != 0x8003) @compileError("Unexpected update message ID");
+}
 const show_message = a.WM_APP + 2;
-const pbt_apmresume_suspend = 7;
-const pbt_apmpower_status_change = 0xa;
-const pbt_apmresume_automatic = 0x12;
-const pbt_power_setting_change = 0x8013;
-const nin_select = 0x400;
-const nin_keyselect = 0x401;
 
 fn powerEventResetsKey(event: usize) ?bool {
     return switch (event) {
-        pbt_apmresume_suspend, pbt_apmresume_automatic => true,
-        pbt_apmpower_status_change, pbt_power_setting_change => false,
+        a.PBT_APMRESUMESUSPEND, a.PBT_APMRESUMEAUTOMATIC => true,
+        a.PBT_APMPOWERSTATUSCHANGE, a.PBT_POWERSETTINGCHANGE => false,
         else => null,
     };
 }
@@ -173,22 +170,22 @@ const Work = struct {
         _ = lp;
         const self: *Work = @ptrFromInt(@as(usize, @bitCast(data)));
         switch (notice) {
-            0 => {
-                _ = a.SendMessageW(hwnd, 0x0400 + 107, 1, 50);
+            a.TDN_CREATED => {
+                _ = a.SendMessageW(hwnd, a.TDM_SET_PROGRESS_BAR_MARQUEE, 1, 50);
             },
-            2 => {
-                if (!self.completed_click and self.phase == .download and wp == 2)
+            a.TDN_BUTTON_CLICKED => {
+                if (!self.completed_click and self.phase == .download and wp == a.IDCANCEL)
                     self.cancelled.store(true, .release);
                 if (WaitForSingleObject(self.thread, 0) == 0) return 0;
-                if (self.phase == .download and wp == 2)
-                    _ = a.SendMessageW(hwnd, 0x0400 + 111, 2, 0);
+                if (self.phase == .download and wp == a.IDCANCEL)
+                    _ = a.SendMessageW(hwnd, a.TDM_ENABLE_BUTTON, a.IDCANCEL, 0);
                 return 1;
             },
-            4 => if (WaitForSingleObject(self.thread, 0) == 0) {
+            a.TDN_TIMER => if (WaitForSingleObject(self.thread, 0) == 0) {
                 self.completed_click = true;
-                const button: usize = if (self.phase == .download) 2 else 1;
-                _ = a.SendMessageW(hwnd, 0x0400 + 111, button, 1);
-                _ = a.SendMessageW(hwnd, 0x0400 + 102, button, 0);
+                const button: usize = if (self.phase == .download) a.IDCANCEL else a.IDOK;
+                _ = a.SendMessageW(hwnd, a.TDM_ENABLE_BUTTON, button, 1);
+                _ = a.SendMessageW(hwnd, a.TDM_CLICK_BUTTON, button, 0);
             },
             else => {},
         }
@@ -205,8 +202,8 @@ const Work = struct {
         // is accepted only before the helper receives installation authorization.
         const config: TaskDialog = .{
             .parent = hwnd,
-            .flags = 0x1000 | 0x0800 | 0x0400,
-            .common = if (self.phase == .download) 8 else 1,
+            .flags = a.TDF_POSITION_RELATIVE_TO_WINDOW | a.TDF_CALLBACK_TIMER | a.TDF_SHOW_MARQUEE_PROGRESS_BAR,
+            .common = if (self.phase == .download) a.TDCBF_CANCEL_BUTTON else a.TDCBF_OK_BUTTON,
             .title = w("Everon"),
             .instruction = l.get(lang, if (self.phase == .download) .UpdateDownloading else .UpdatePreparing).ptr,
             .callback = callback,
@@ -215,9 +212,9 @@ const Work = struct {
         if (TaskDialogIndirect(&config, null, null, null) < 0) {
             if (self.phase == .download) self.cancelled.store(true, .release);
             // Do not return while the worker still references stack storage.
-            _ = WaitForSingleObject(self.thread, 0xffffffff);
+            _ = WaitForSingleObject(self.thread, a.INFINITE);
         }
-        return WaitForSingleObject(self.thread, 0xffffffff) == 0;
+        return WaitForSingleObject(self.thread, a.INFINITE) == 0;
     }
     fn dispose(self: *Work) void {
         if (self.stage) |*stage| {
@@ -368,8 +365,8 @@ const App = struct {
         detail.add(w("\n"));
         detail.number((verified.assets[@backingInt(platform)].size + 1023) / 1024, 1);
         detail.add(w(" KiB"));
-        const config: TaskDialog = .{ .parent = self.hwnd, .common = 8, .title = w("Everon"), .instruction = text.slice().ptr, .content = detail.slice().ptr, .button_count = buttons.len, .buttons = &buttons, .default_button = 2 };
-        var selected: i32 = 2;
+        const config: TaskDialog = .{ .parent = self.hwnd, .common = a.TDCBF_CANCEL_BUTTON, .title = w("Everon"), .instruction = text.slice().ptr, .content = detail.slice().ptr, .button_count = buttons.len, .buttons = &buttons, .default_button = a.IDCANCEL };
+        var selected: i32 = a.IDCANCEL;
         if (TaskDialogIndirect(&config, &selected, null, null) < 0 or self.closing) return;
         if (selected == 101) {
             self.openRelease(verified.version);
@@ -383,8 +380,8 @@ const App = struct {
             return;
         }
         if (self.closing or self.exit_pending) return;
-        const answer = a.MessageBoxW(self.hwnd, l.get(lang, .UpdateInstallConfirm).ptr, w("Everon"), 0x124);
-        if (answer != 6 or self.closing or self.exit_pending) return;
+        const answer = a.MessageBoxW(self.hwnd, l.get(lang, .UpdateInstallConfirm).ptr, w("Everon"), a.MB_DEFBUTTON2 | a.MB_ICONQUESTION | a.MB_YESNO);
+        if (answer != a.IDYES or self.closing or self.exit_pending) return;
         // Persist the live state before handing off, without resetting its timer.
         if (!self.settings.save(cfg.path)) {
             self.updateFallback(verified.version);
@@ -401,10 +398,10 @@ const App = struct {
         var url: a.Text = .{};
         url.add(w("https://github.com/StanleyLl0yd/everon/releases/tag/v"));
         appendVersion(&url, version);
-        _ = a.ShellExecuteW(self.hwnd, w("open"), url.slice().ptr, null, null, 1);
+        _ = a.ShellExecuteW(self.hwnd, w("open"), url.slice().ptr, null, null, a.SW_SHOWNORMAL);
     }
     fn updateFallback(self: *App, version: manifest.Version) void {
-        if (a.MessageBoxW(self.hwnd, l.get(self.settings.language, .UpdateInstallFailed).ptr, w("Everon"), 0x134) == 6)
+        if (a.MessageBoxW(self.hwnd, l.get(self.settings.language, .UpdateInstallFailed).ptr, w("Everon"), a.MB_DEFBUTTON2 | a.MB_ICONWARNING | a.MB_YESNO) == a.IDYES)
             self.openRelease(version);
     }
     fn warn(self: *App, id: l.StringID) void {
@@ -678,7 +675,7 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
                     app.menu_open = false;
                     if (!app.closing) app.command(selected);
                 }
-            } else if (event == nin_select or event == nin_keyselect) app.showSettings();
+            } else if (event == a.NIN_SELECT or event == a.NIN_KEYSELECT) app.showSettings();
             return 0;
         },
         show_message => {
@@ -732,7 +729,7 @@ pub fn main() u8 {
     }
     _ = SetCurrentProcessExplicitAppUserModelID(w("Everon"));
     const mutex = CreateMutexW(null, 1, w("Local\\Everon_SingleInstance_Mutex")) orelse return 1;
-    const already = GetLastError() == 183;
+    const already = GetLastError() == a.ERROR_ALREADY_EXISTS;
     defer _ = CloseHandle(mutex);
     app.settings = cfg.Settings.load(cfg.path);
     if (already) {
@@ -755,7 +752,7 @@ pub fn main() u8 {
     };
     const wc: WndClass = .{ .proc = proc, .instance = app.instance, .icon = app_icon, .name = class };
     if (RegisterClassW(&wc) == 0) return 1;
-    app.hwnd = CreateWindowExW(0, class, w("Everon"), 0xcf0000, 0, 0, 0, 0, null, null, app.instance, null);
+    app.hwnd = CreateWindowExW(0, class, w("Everon"), a.WS_OVERLAPPEDWINDOW, 0, 0, 0, 0, null, null, app.instance, null);
     if (app.hwnd == null) return 1;
     defer {
         if (!app.closing) _ = DestroyWindow(app.hwnd);
@@ -770,8 +767,8 @@ pub fn main() u8 {
         return 1;
     }
     if (app.settings.enabled) app.settings.timer.restoreDeadline();
-    app.ac = RegisterPowerSettingNotification(app.hwnd, &source_guid, 0);
-    app.saver = RegisterPowerSettingNotification(app.hwnd, &saver_guid, 0);
+    app.ac = RegisterPowerSettingNotification(app.hwnd, &source_guid, a.DEVICE_NOTIFY_WINDOW_HANDLE);
+    app.saver = RegisterPowerSettingNotification(app.hwnd, &saver_guid, a.DEVICE_NOTIFY_WINDOW_HANDLE);
     app.ready = true;
     app.registerHotkey();
     app.apply(true);
@@ -797,10 +794,10 @@ test "key timer rejects stale delivery and handles delayed delivery" {
 }
 
 test "power status notifications preserve key cadence unless resuming" {
-    try std.testing.expectEqual(@as(?bool, false), powerEventResetsKey(pbt_apmpower_status_change));
-    try std.testing.expectEqual(@as(?bool, false), powerEventResetsKey(pbt_power_setting_change));
-    try std.testing.expectEqual(@as(?bool, true), powerEventResetsKey(pbt_apmresume_suspend));
-    try std.testing.expectEqual(@as(?bool, true), powerEventResetsKey(pbt_apmresume_automatic));
+    try std.testing.expectEqual(@as(?bool, false), powerEventResetsKey(a.PBT_APMPOWERSTATUSCHANGE));
+    try std.testing.expectEqual(@as(?bool, false), powerEventResetsKey(a.PBT_POWERSETTINGCHANGE));
+    try std.testing.expectEqual(@as(?bool, true), powerEventResetsKey(a.PBT_APMRESUMESUSPEND));
+    try std.testing.expectEqual(@as(?bool, true), powerEventResetsKey(a.PBT_APMRESUMEAUTOMATIC));
     try std.testing.expectEqual(@as(?bool, null), powerEventResetsKey(0));
 }
 
