@@ -7,6 +7,13 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## 3.3.2
+
+- Fix Windows update discovery: preserve canonical LF in the embedded publisher public-key file across Git checkouts. Add a native regression test for the configured key format.
+- Confirm actual public 3.3.1 discovery and pinned signature verification on native Windows x64 and ARM64 after the fix. Keep the existing publisher key, signed metadata format and all security checks unchanged.
+- Windows users affected by the 3.3.0/3.3.1 update-check failure must exit Everon and manually replace the executable at its existing path with the official 3.3.2 build for their architecture. No key change or security bypass is needed. Eligible macOS installations can continue using signed updates.
+- No new features. Existing hosted Shell and physical acceptance limitations remain; end-user installation of the published fix is not yet demonstrated.
+
 ## 3.3.1
 
 - Maintenance release following a complete two-pass review of the Windows and macOS codebase, build and release tooling, tests and resources.
