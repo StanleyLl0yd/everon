@@ -1,0 +1,51 @@
+name: Published artifact key diagnostic
+on:
+  push:
+    branches:
+      - diagnostic/published-key-artifacts
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Verify published 3.3.2 and reproduce older key omission
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch immutable public payloads and verify recorded hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release/build/Release release/arm64 release/macos release/update old
+          fetch() {
+            local version="$1" name="$2" target="$3" digest="$4"
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 33554432 --output "$target" "https://github.com/StanleyLl0yd/everon/releases/download/v$version/$name"
+            printf '%s  %s\n' "$digest" "$target" | sha256sum --check
+          }
+          fetch 3.3.2 Everon.exe release/build/Release/Everon.exe 0726c655bffb12363aa9886b553c367936926093091bf8fe4cb5736f4c3574c2
+          fetch 3.3.2 Everon-arm64.exe release/arm64/Everon-arm64.exe 0f444ad95765fcc60a4a0bff5004855a0ad13e7400d1dadf23a867654feedded
+          fetch 3.3.2 Everon-macOS-universal.zip release/macos/Everon-macOS-universal.zip 739e800d53cdfb4f19f6f17df19818477d5de662d24649ae93abaa96ba086093
+          fetch 3.3.2 everon-update-v1.txt release/update/everon-update-v1.txt 9ffd93424c863db03785558f2de202ea9a9ce43270e3e67cb42aec0794efdcd4
+          fetch 3.3.2 everon-update-v1.sig release/update/everon-update-v1.sig 8877a5a896e68315b50d46be7b6f63d44d30fdbfcf34538591177a5bbbf00701
+          fetch 3.3.1 Everon.exe old/Everon.exe 1deffcfa586c41052adb83818bf882979a775031565b891922d8c7449a0ab037
+          fetch 3.3.1 Everon-arm64.exe old/Everon-arm64.exe ed245c687ccebfe55d9658aa44ed73a4a94df069bae493d25058c5e29c242551
+      - name: Verify exact published signed metadata and embedded keys
+        run: python3 scripts/sign-update-manifest.py --verify-only --tag v3.3.2 --commit 920e6f0b3e14ef3ab04d2e5c3766a9c95c2ff66b
+      - name: Check earlier affected binaries as negative controls
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import runpy
+          from pathlib import Path
+          tool = runpy.run_path("scripts/sign-update-manifest.py")
+          modulus = tool["configured_modulus"](tool["PUBLIC_KEY"].read_bytes())
+          for path in (Path("old/Everon.exe"), Path("old/Everon-arm64.exe")):
+              try:
+                  tool["verify_windows_pin"](path.read_bytes(), modulus)
+              except ValueError:
+                  print("PASS: known defective published artifact rejected:", path.name)
+              else:
+                  raise AssertionError("Defective published artifact passed static key gate")
+          PY
