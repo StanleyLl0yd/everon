@@ -199,3 +199,42 @@ test "cancelled download does not start a network session" {
     try std.testing.expectError(error.Cancelled, receiveCancellable(w("invalid.invalid"), w("/"), &buffer, false, false, &cancel));
     try std.testing.expectEqualSlices(u8, &@as([8]u8, @splat(0xa5)), &buffer);
 }
+
+test "diagnostic only: published 3.3.1 signed discovery" {
+    const current: protocol.Version = .{ 3, 3, 0 };
+    const latest = fetchLatest() catch |err| {
+        std.debug.print("LIVE_DISCOVERY api failed: {s}\n", .{@errorName(err)});
+        return err;
+    };
+    try std.testing.expectEqual(protocol.Version{ 3, 3, 1 }, latest);
+    std.debug.print("LIVE_DISCOVERY api PASS\n", .{});
+    const manifest_path = assetPath(latest, w("everon-update-v1.txt"));
+    const signature_path = assetPath(latest, w("everon-update-v1.sig"));
+    var manifest: [1025]u8 = undefined;
+    var signature: [385]u8 = undefined;
+    const manifest_size = receive(w("github.com"), manifest_path.slice().ptr, &manifest, true, false) catch |err| {
+        std.debug.print("LIVE_DISCOVERY manifest transport failed: {s}\n", .{@errorName(err)});
+        return err;
+    };
+    std.debug.print("LIVE_DISCOVERY manifest bytes: {d}\n", .{manifest_size});
+    const signature_size = receive(w("github.com"), signature_path.slice().ptr, &signature, true, false) catch |err| {
+        std.debug.print("LIVE_DISCOVERY signature transport failed: {s}\n", .{@errorName(err)});
+        return err;
+    };
+    std.debug.print("LIVE_DISCOVERY signature bytes: {d}\n", .{signature_size});
+    try std.testing.expectEqual(@as(usize, 339), manifest_size);
+    try std.testing.expectEqual(@as(usize, 384), signature_size);
+    const authenticated = protocol.authenticatePinned(manifest[0..manifest_size], signature[0..signature_size], current) catch |err| {
+        std.debug.print("LIVE_DISCOVERY pinned authentication failed: {s}\n", .{@errorName(err)});
+        return err;
+    };
+    try std.testing.expectEqual(latest, authenticated.version);
+    std.debug.print("LIVE_DISCOVERY pinned authentication PASS\n", .{});
+    const offer = (fetchVerified(current) catch |err| {
+        std.debug.print("LIVE_DISCOVERY full fetchVerified failed: {s}\n", .{@errorName(err)});
+        return err;
+    }) orelse return error.NoUpdate;
+    const verified = try offer.authenticate(current);
+    try std.testing.expectEqual(latest, verified.version);
+    std.debug.print("LIVE_DISCOVERY full fetchVerified PASS\n", .{});
+}
