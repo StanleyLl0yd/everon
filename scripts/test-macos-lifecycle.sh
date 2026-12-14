@@ -58,7 +58,7 @@ wait_assertion() {
     return 1
 }
 measure_idle() {
-    local state="$1" rss cpu
+    local state="$1" rss cpu i
     for ((i=0;i<5;i++)); do
         kill -0 "$pid"
         read -r rss cpu <<< "$(LC_ALL=C ps -p "$pid" -o rss= -o %cpu=)"
