@@ -2,10 +2,10 @@
 #import <mach/mach_time.h>
 #include <math.h>
 
-EveronPowerDecision EveronDecidePower(BOOL enabled, BOOL display, BOOL respectSaver, BOOL allowBattery, BOOL battery, BOOL lowPower) {
+EveronPowerDecision EveronDecidePower(BOOL enabled, BOOL display, BOOL respectSaver, BOOL allowBattery, BOOL batteryOrUnknown, BOOL lowPower) {
     BOOL paused = enabled && respectSaver && lowPower;
     BOOL active = enabled && !paused;
-    return (EveronPowerDecision){active, active && display && (!battery || allowBattery), paused};
+    return (EveronPowerDecision){active, active && display && (!batteryOrUnknown || allowBattery), paused};
 }
 NSTimeInterval EveronContinuousNow(void) {
     mach_timebase_info_data_t info;

@@ -498,11 +498,11 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     CFTypeRef info = IOPSCopyPowerSourcesInfo();
     CFStringRef source = info ? IOPSGetProvidingPowerSourceType(info) : NULL;
-    BOOL battery = source && CFEqual(source, CFSTR(kIOPMBatteryPowerKey));
+    BOOL externalPower = source && CFEqual(source, CFSTR(kIOPMACPowerKey));
     if (info) CFRelease(info);
     EveronPowerDecision decision = EveronDecidePower(self.enabled, [defaults boolForKey:@"KeepDisplayAwake"],
         [defaults boolForKey:@"RespectBatterySaver"], [defaults boolForKey:@"AllowDisplayOnBattery"],
-        battery, NSProcessInfo.processInfo.lowPowerModeEnabled);
+        !externalPower, NSProcessInfo.processInfo.lowPowerModeEnabled);
     self.paused = decision.paused;
     BOOL failed = ![self.powerManager setEnabled:decision.active keepDisplayAwake:decision.display error:NULL];
     BOOL warn = failed && !self.powerFailed;

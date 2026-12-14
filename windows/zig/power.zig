@@ -1,7 +1,7 @@
 const std = @import("std");
 
 pub const Context = struct {
-    known: bool = true,
+    known: bool = true, // AC power source is known.
     on_battery: bool = false,
     battery_saver: bool = false,
 };
@@ -14,10 +14,10 @@ pub const Decision = struct {
 
 pub fn evaluate(enabled: bool, keep_display: bool, respect_saver: bool, allow_display_on_battery: bool, context: Context) Decision {
     if (!enabled) return .{};
-    if (context.known and respect_saver and context.battery_saver) return .{ .paused = true };
+    if (respect_saver and context.battery_saver) return .{ .paused = true };
     return .{
         .prevent_sleep = true,
-        .keep_display = keep_display and (!context.known or !context.on_battery or allow_display_on_battery),
+        .keep_display = keep_display and ((context.known and !context.on_battery) or allow_display_on_battery),
     };
 }
 
@@ -33,10 +33,18 @@ const Status = extern struct {
 extern "kernel32" fn GetSystemPowerStatus(*Status) callconv(.c) i32;
 extern "kernel32" fn SetThreadExecutionState(u32) callconv(.c) u32;
 
+fn contextFromStatus(ac_line: u8, system_status: u8) Context {
+    return .{
+        .known = ac_line == 0 or ac_line == 1,
+        .on_battery = ac_line == 0,
+        .battery_saver = system_status == 1,
+    };
+}
+
 pub fn query() Context {
     var status: Status = undefined;
-    if (GetSystemPowerStatus(&status) == 0 or status.ac_line == 255) return .{ .known = false };
-    return .{ .on_battery = status.ac_line == 0, .battery_saver = status.system_status != 0 };
+    if (GetSystemPowerStatus(&status) == 0) return .{ .known = false };
+    return contextFromStatus(status.ac_line, status.system_status);
 }
 
 const continuous: u32 = 0x80000000;
@@ -117,7 +125,12 @@ test "power policy across AC, battery, saver and unknown status" {
     try std.testing.expectEqual(Decision{ .prevent_sleep = true, .keep_display = true }, evaluate(true, true, false, true, .{ .on_battery = true }));
     try std.testing.expectEqual(Decision{ .paused = true }, evaluate(true, true, true, true, .{ .on_battery = true, .battery_saver = true }));
     try std.testing.expectEqual(Decision{ .prevent_sleep = true, .keep_display = true }, evaluate(true, true, false, true, .{ .battery_saver = true }));
-    try std.testing.expectEqual(Decision{ .prevent_sleep = true, .keep_display = true }, evaluate(true, true, true, false, .{ .known = false, .on_battery = true, .battery_saver = true }));
+    try std.testing.expectEqual(Decision{ .prevent_sleep = true }, evaluate(true, true, true, false, .{ .known = false }));
+    try std.testing.expectEqual(Decision{ .prevent_sleep = true, .keep_display = true }, evaluate(true, true, true, true, .{ .known = false }));
+    try std.testing.expectEqual(Decision{ .paused = true }, evaluate(true, true, true, false, contextFromStatus(255, 1)));
+    try std.testing.expectEqual(Decision{ .prevent_sleep = true }, evaluate(true, true, false, false, contextFromStatus(255, 1)));
+    try std.testing.expectEqual(Decision{ .prevent_sleep = true, .keep_display = true }, evaluate(true, true, false, false, contextFromStatus(1, 0)));
+    try std.testing.expectEqual(Decision{ .prevent_sleep = true }, evaluate(true, true, false, false, contextFromStatus(2, 0)));
     try std.testing.expectEqual(Decision{}, evaluate(false, true, true, true, .{ .battery_saver = true }));
 }
 

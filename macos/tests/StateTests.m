@@ -11,10 +11,10 @@ int main(void) {
     @autoreleasepool {
         for (int mask=0;mask<64;mask++) {
             BOOL enabled=(mask&1)!=0, display=(mask&2)!=0, respect=(mask&4)!=0;
-            BOOL allow=(mask&8)!=0, battery=(mask&16)!=0, saver=(mask&32)!=0;
-            EveronPowerDecision d=EveronDecidePower(enabled,display,respect,allow,battery,saver);
+            BOOL allow=(mask&8)!=0, batteryOrUnknown=(mask&16)!=0, saver=(mask&32)!=0;
+            EveronPowerDecision d=EveronDecidePower(enabled,display,respect,allow,batteryOrUnknown,saver);
             if (d.paused!=(enabled&&respect&&saver) || d.active!=(enabled&&!d.paused) ||
-                d.display!=(d.active&&display&&(!battery||allow))) check(NO,"power policy");
+                d.display!=(d.active&&display&&(!batteryOrUnknown||allow))) check(NO,"power policy");
         }
         check(YES,"64 power combinations");
         NSCalendar *calendar=[[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
