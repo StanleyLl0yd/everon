@@ -5,8 +5,10 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
+import zipfile
 
 MAX_ASSET = 32 * 1024 * 1024
 ASSETS = (
@@ -39,6 +41,62 @@ def public_der(modulus):
     if raw[0] < 128 or not raw[-1] & 1:
         raise ValueError("Invalid RSA-3072 public modulus")
     return DER_PREFIX + raw + DER_EXPONENT
+
+
+def configured_modulus(key_bytes):
+    if not re.fullmatch(rb"[0-9a-f]{768}\n", key_bytes):
+        raise ValueError("Expected canonical LF-terminated publisher key file")
+    modulus = key_bytes[:-1].decode("ascii")
+    public_der(modulus)
+    return modulus
+
+
+def verify_windows_pin(payload, modulus):
+    # The compiler can retain the canonical embedded text or fold it to bytes.
+    if modulus.encode("ascii") + b"\n" not in payload and bytes.fromhex(modulus) not in payload:
+        raise ValueError("Expected publisher key missing from Windows executable")
+
+
+def verify_macos_pins(payload, modulus):
+    if len(payload) < 8:
+        raise ValueError("Truncated Universal 2 executable")
+    magic, count = struct.unpack_from(">II", payload)
+    wide = magic == 0xCAFEBABF
+    record = 32 if wide else 20
+    header = 8 + 2 * record
+    if magic not in (0xCAFEBABE, 0xCAFEBABF) or count != 2 or len(payload) < header:
+        raise ValueError("Expected two Mach-O architectures")
+    ranges = []
+    cpus = set()
+    for i in range(2):
+        cpu, _, offset, size, *_ = struct.unpack_from(">IIQQII" if wide else ">IIIII", payload, 8 + i * record)
+        if cpu not in (0x01000007, 0x0100000C) or cpu in cpus or offset < header or size < 32 or offset + size > len(payload):
+            raise ValueError("Invalid Universal 2 slice")
+        cpus.add(cpu)
+        ranges.append((offset, offset + size))
+        part = payload[offset:offset + size]
+        if struct.unpack_from("<II", part) != (0xFEEDFACF, cpu) or struct.unpack_from("<I", part, 12)[0] != 2:
+            raise ValueError("Invalid Mach-O executable slice")
+        if modulus.encode("ascii") + b"\0" not in part:
+            raise ValueError("Expected publisher key missing from Mach-O slice")
+    if max(ranges[0][0], ranges[1][0]) < min(ranges[0][1], ranges[1][1]):
+        raise ValueError("Overlapping Universal 2 slices")
+
+
+def verify_payload_keys(paths, modulus):
+    public_der(modulus)
+    for (platform, name), path in zip(ASSETS, paths, strict=True):
+        if path.name != name or path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_ASSET:
+            raise ValueError(f"Unexpected {platform} release artifact")
+        if platform.startswith("windows-"):
+            verify_windows_pin(path.read_bytes(), modulus)
+        else:
+            with zipfile.ZipFile(path) as archive:
+                entries = [item for item in archive.infolist() if item.filename == "Everon.app/Contents/MacOS/Everon"]
+                if len(entries) != 1 or not 0 < entries[0].file_size <= MAX_ASSET:
+                    raise ValueError("Missing or oversized macOS executable")
+                verify_macos_pins(archive.read(entries[0]), modulus)
+        print(f"PASS: {platform} artifact contains expected publisher key")
 
 
 def manifest_bytes(tag, commit, paths):
@@ -143,6 +201,47 @@ def self_test():
         der = openssl(["rsa", "-RSAPublicKey_out", "-outform", "DER"], key)
         assert der.startswith(DER_PREFIX) and der.endswith(DER_EXPONENT)
         modulus = der[len(DER_PREFIX):-len(DER_EXPONENT)].hex()
+        # Exercise the artifact gate independently of signature generation.
+        canonical = modulus.encode("ascii") + b"\n"
+        assert configured_modulus(canonical) == modulus
+        verify_windows_pin(canonical, modulus)
+        verify_windows_pin(bytes.fromhex(modulus), modulus)
+        try:
+            configured_modulus(canonical[:-1] + b"\r\n")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("CRLF publisher key accepted")
+        for invalid in (canonical[:-1] + b"\r\n", b"UNCONFIGURED\n", b"missing"):
+            try:
+                verify_windows_pin(invalid, modulus)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Invalid embedded Windows key accepted")
+        cpus = (0x01000007, 0x0100000C)
+        slices = [struct.pack("<IIII", 0xFEEDFACF, cpu, 0, 2) + bytes(16) +
+                  modulus.encode("ascii") + b"\0" for cpu in cpus]
+        offset = 48
+        fat = struct.pack(">II", 0xCAFEBABE, 2)
+        for cpu, part in zip(cpus, slices, strict=True):
+            fat += struct.pack(">IIIII", cpu, 0, offset, len(part), 0)
+            offset += len(part)
+        binary = fat + b"".join(slices)
+        verify_macos_pins(binary, modulus)
+        try:
+            verify_macos_pins(binary[:-769] + bytes(769), modulus)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Missing publisher key in one Mach-O slice accepted")
+        paths[0].write_bytes(canonical)
+        paths[1].write_bytes(bytes.fromhex(modulus))
+        with zipfile.ZipFile(paths[2], "w") as archive:
+            archive.writestr("Everon.app/Contents/MacOS/Everon", binary)
+        verify_payload_keys(paths, modulus)
+        for i, path in enumerate(paths):
+            path.write_bytes(bytes([65 + i]) * (20 + i))
         signature = sign_and_verify(message, key, modulus)
         assert len(signature) == 384
         verify_signature(message, signature, modulus)
@@ -193,18 +292,28 @@ def self_test():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("--verify-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify-only", action="store_true")
+    mode.add_argument("--verify-build-keys", action="store_true")
     parser.add_argument("--tag")
     parser.add_argument("--commit")
     args = parser.parse_args()
     if args.self_test:
         self_test()
         return
+    key_bytes = PUBLIC_KEY.read_bytes()
+    if args.verify_build_keys and key_bytes == b"UNCONFIGURED\n":
+        print("SKIP: explicitly unconfigured development publisher key; publication is disabled")
+        return
+    modulus = configured_modulus(key_bytes)
+    if args.verify_build_keys:
+        verify_payload_keys(RELEASE_ASSETS, modulus)
+        return
     if not args.tag or not args.commit:
         parser.error("Release tag and commit are required")
     key = os.environ.pop("EVERON_UPDATE_SIGNING_KEY", "").encode("ascii")
-    modulus = PUBLIC_KEY.read_text(encoding="ascii").removesuffix("\n")
     message = manifest_bytes(args.tag, args.commit, RELEASE_ASSETS)
+    verify_payload_keys(RELEASE_ASSETS, modulus)
     if args.verify_only:
         verify_release_metadata(METADATA, message, modulus)
         print("Verified signed update metadata for", args.tag)
