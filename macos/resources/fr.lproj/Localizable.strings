@@ -49,7 +49,6 @@
 "update_current" = "Vous avez la dernière version d’Everon.";
 "update_failed" = "Impossible de vérifier la mise à jour. Réessayez plus tard.";
 "update_available" = "Nouvelle version disponible : ";
-"update_open_release" = "Ouvrir la page officielle de la version ?";
 "update_release_page" = "Page de la version";
 "update_download" = "Télécharger la mise à jour";
 "update_downloading" = "Téléchargement et vérification…";
