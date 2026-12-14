@@ -1,2 +1,7 @@
 windows/zig/*.zig text eol=lf
 windows/zig/update_public_key.hex text eol=lf
+scripts/*.py text eol=lf
+scripts/*.sh text eol=lf
+src/Version.h text eol=lf
+.github/release-request text eol=lf
+.github/update-signing-dry-run-request text eol=lf

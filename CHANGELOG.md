@@ -7,6 +7,12 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## Unreleased
+
+- Respect the user's display-on-battery preference when the power source is unknown on Windows and macOS: keep the display awake only when explicitly permitted on battery or external AC power is identified. The battery-display setting is enabled by default. Windows now honors a reported active Battery Saver state even when AC status is unknown. This can affect PCs, virtual machines and remote desktop sessions with unavailable power-source information.
+- Name existing Win32 dialog, notification, initialization and language constants without changing their values; verify them against the SDK.
+- Preserve LF checkout for shell/Python scripts, the version header and release request markers. Document safe manual update acceptance separately from disposable negative tests.
+
 ## 3.3.2
 
 - Fix Windows update discovery: preserve canonical LF in the embedded publisher public-key file across Git checkouts. Add a native regression test for the configured key format.

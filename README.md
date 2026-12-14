@@ -24,7 +24,7 @@ It's a small native app for Windows and macOS that lives in your system tray or 
 
 ## Get Everon
 
-**Version 3.3.2** — choose the build for your computer.
+**Version 3.3.2** — choose the build for your computer. Download sizes for this release: Windows x64 1.07 MiB, ARM64 980 KiB, macOS Universal 2 ZIP 1.18 MiB.
 
 | Platform | Download |
 | --- | --- |
