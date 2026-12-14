@@ -57,6 +57,16 @@ wait_assertion() {
     cat "$temp/app.log"
     return 1
 }
+measure_idle() {
+    local state="$1" rss cpu
+    for ((i=0;i<5;i++)); do
+        kill -0 "$pid"
+        read -r rss cpu <<< "$(LC_ALL=C ps -p "$pid" -o rss= -o %cpu=)"
+        [[ "$rss" =~ ^[0-9]+$ && "$cpu" =~ ^[0-9]+([.][0-9]+)?$ ]]
+        printf 'RESOURCE %s sample=%d rss_kib=%s ps_cpu_percent=%s\n' "$state" "$((i+1))" "$rss" "$cpu"
+        sleep 1
+    done
+}
 quit_app() {
     "$temp/quit" "$pid"
     for ((i=0;i<40;i++)); do
@@ -76,6 +86,7 @@ seed true 0 '' true
 start_app
 wait_assertion PreventUserIdleSystemSleep
 wait_assertion PreventUserIdleDisplaySleep
+measure_idle enabled
 quit_app
 echo 'PASS: actual app acquires both power assertions and releases them on graceful quit'
 
@@ -94,6 +105,7 @@ for ((i=0;i<100;i++)); do
     sleep 0.25
 done
 [[ "$expired" == true ]]
+measure_idle disabled
 quit_app
 echo 'PASS: actual app expires persisted duration, clears state and releases assertion'
 
