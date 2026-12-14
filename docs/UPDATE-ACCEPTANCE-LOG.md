@@ -2,6 +2,12 @@
 
 Historical CI results; requirements and protocol are in [UPDATE.md](UPDATE.md). A listed earlier failure is not a current release status.
 
+## Released baseline: 3.3.0
+
+The production signing dry-run and native acceptance gates passed before publication. [Release 49143735861, attempt 2](https://github.com/StanleyLl0yd/everon/actions/runs/49143735861/attempts/2) published the nine release assets on 2026-12-13 from commit `02f4b8824d78a2a796e83eafe2426204faafc4e9`. Both Windows architectures passed Combined Native Acceptance; the cross-user hosted Shell limitation does not establish full interactive application update acceptance. macOS passed full signed replacement and rollback. Publisher-signed metadata was verified against the pinned key and exact artifacts. The Windows executable is not Authenticode-signed; the macOS bundle is ad-hoc signed, not notarized. Physical hardware and Intel runtime acceptance remain separate.
+
+## Earlier development evidence
+
 macOS acceptance now includes `scripts/test-macos-update.py` in the native build workflow. It builds disposable old/new/failing-startup Universal 2 applications from a temporary source copy with an ephemeral RSA key, uses the real staging/helper/restart path, and verifies replacement, readiness, cleanup, rollback, retained rejected image, timer and power-assertion preservation. No fixture code/key is compiled into the release artifact. The macOS acceptance gate passed in Build 48378438249 and subsequent unchanged candidates. The production modulus is configured; real release signing has not yet executed.
 
 ## Acceptance evidence history

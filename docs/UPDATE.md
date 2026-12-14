@@ -1,6 +1,6 @@
 # Everon Update v1
 
-Target: next product release 3.3.0, Windows x64/ARM64 and macOS Universal 2. Not a released feature. Same user-visible flow on all platforms: check, review stable release, download, verify, explicit install/restart, recover on failure. Manual checks plus automatic daily checks enabled by default, no resident service, no elevation or paid dependency.
+Released in 3.3.0 for Windows x64/ARM64 and macOS Universal 2. Same user-visible flow on all platforms: check, review stable release, download, verify, explicit install/restart, recover on failure. Manual checks plus automatic daily checks enabled by default, no resident service, no elevation or paid dependency.
 
 ## Signed metadata
 

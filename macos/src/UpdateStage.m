@@ -41,13 +41,12 @@ enum { directoryCount = sizeof(directories)/sizeof(directories[0]),
        fileCount = sizeof(files)/sizeof(files[0]),
        requiredFiles = fileCount - 1 };
 
-static int indexOfPath(const char *path, const char * const *allowed, size_t count, BOOL directory) {
+static int fileIndex(const char *path) {
     if (!path) return -1;
     size_t length = strnlen(path, 256);
     if (!length || length == 256) return -1;
-    if (directory && path[length-1] == '/') length--;
-    for (size_t i = 0; i < count; i++)
-        if (strlen(allowed[i]) == length && !memcmp(allowed[i], path, length)) return (int)i;
+    for (size_t i = 0; i < fileCount; i++)
+        if (strlen(files[i]) == length && !memcmp(files[i], path, length)) return (int)i;
     return -1;
 }
 static BOOL writeAll(int fd, const unsigned char *data, size_t length) {
@@ -130,7 +129,7 @@ NSDictionary<NSString *, NSData *> *EveronReadUpdateEnvelope(NSURL *privateRoot)
 // named files, no extra fields, descriptors, encryption, comments or links.
 // All offsets and sizes are checked before the payload reaches native zlib.
 static uint16_t le16(const unsigned char *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
-static uint32_t zip32(const unsigned char *p) {
+static uint32_t le32(const unsigned char *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1]<<8) | ((uint32_t)p[2]<<16) | ((uint32_t)p[3]<<24);
 }
 static BOOL extractFile(int root, int index, const unsigned char *compressed, uint32_t compressedSize,
@@ -176,10 +175,10 @@ static BOOL extractZip(NSData *data,int root) {
     size_t length = data.length;
     if (length < 22) return NO;
     const unsigned char *end = p+length-22;
-    if (zip32(end) != 0x06054b50 || le16(end+4) || le16(end+6) || le16(end+20)) return NO;
+    if (le32(end) != 0x06054b50 || le16(end+4) || le16(end+6) || le16(end+20)) return NO;
     uint16_t count = le16(end+10);
     if (count < requiredFiles || count > fileCount || le16(end+8) != count) return NO;
-    size_t central = zip32(end+16), centralSize = zip32(end+12), endOffset = length-22;
+    size_t central = le32(end+16), centralSize = le32(end+12), endOffset = length-22;
     if (central > endOffset || centralSize != endOffset-central) return NO;
     size_t local = 0, cursor = central;
     uint64_t expanded = 0;
@@ -187,10 +186,10 @@ static BOOL extractZip(NSData *data,int root) {
     for (uint16_t i = 0; i < count; i++) {
         if (cursor > endOffset || endOffset-cursor < 46) return NO;
         const unsigned char *entry = p+cursor;
-        if (zip32(entry) != 0x02014b50 || entry[5] != 3 || le16(entry+6) > 20 ||
-            le16(entry+30) || le16(entry+32) || le16(entry+34) || zip32(entry+42) != local) return NO;
+        if (le32(entry) != 0x02014b50 || entry[5] != 3 || le16(entry+6) > 20 ||
+            le16(entry+30) || le16(entry+32) || le16(entry+34) || le32(entry+42) != local) return NO;
         uint16_t flags = le16(entry+8), method = le16(entry+10), nameSize = le16(entry+28);
-        uint32_t crc = zip32(entry+16), packed = zip32(entry+20), size = zip32(entry+24), attributes = zip32(entry+38);
+        uint32_t crc = le32(entry+16), packed = le32(entry+20), size = le32(entry+24), attributes = le32(entry+38);
         mode_t mode = (mode_t)(attributes>>16);
         if ((flags & ~0x800u) || (method != 0 && method != 8) || !S_ISREG(mode) || (mode & 07000) ||
             (attributes & 0x10) || !nameSize || nameSize >= 256 || nameSize > endOffset-cursor-46 ||
@@ -199,13 +198,13 @@ static BOOL extractZip(NSData *data,int root) {
         memcpy(name,entry+46,nameSize);
         name[nameSize] = 0;
         if (memchr(name,0,nameSize)) return NO;
-        int index = indexOfPath(name,files,fileCount,NO);
+        int index = fileIndex(name);
         if (index < 0 || seen[index]) return NO;
         if (local > central || central-local < 30) return NO;
         const unsigned char *head = p+local;
-        if (zip32(head) != 0x04034b50 || le16(head+4) != le16(entry+6) ||
+        if (le32(head) != 0x04034b50 || le16(head+4) != le16(entry+6) ||
             le16(head+6) != flags || le16(head+8) != method ||
-            zip32(head+14) != crc || zip32(head+18) != packed || zip32(head+22) != size ||
+            le32(head+14) != crc || le32(head+18) != packed || le32(head+22) != size ||
             le16(head+26) != nameSize || le16(head+28) ||
             nameSize > central-local-30 || memcmp(head+30,name,nameSize)) return NO;
         size_t payload = local+30+nameSize;
@@ -224,9 +223,6 @@ static uint32_t be32(const unsigned char *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
 }
 static uint64_t be64(const unsigned char *p) { return ((uint64_t)be32(p) << 32) | be32(p+4); }
-static uint32_t le32(const unsigned char *p) {
-    return ((uint32_t)p[3] << 24) | ((uint32_t)p[2] << 16) | ((uint32_t)p[1] << 8) | p[0];
-}
 static BOOL universalBinary(NSData *data) {
     const unsigned char *p = data.bytes;
     if (data.length < 8) return NO;

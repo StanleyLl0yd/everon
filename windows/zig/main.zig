@@ -630,9 +630,7 @@ const App = struct {
                 // Re-arm from delivery, not the old periodic timer cadence.
                 self.armKey();
             },
-            deadline_timer => self.apply(false),
-            refresh_timer => self.apply(false),
-            retry_timer => self.apply(false),
+            deadline_timer, refresh_timer, retry_timer => self.apply(false),
             else => {},
         }
     }

@@ -150,7 +150,7 @@ pub const Payload = struct {
     }
 };
 
-// Worker-only; caller must use an offer from fetchVerified. The future installer
+// Worker-only; caller must use an offer from fetchVerified. The installer
 // must independently reauthenticate the signed metadata and staged file.
 pub fn fetchPayload(offer: *const Offer, current: protocol.Version, cancel: *const std.atomic.Value(bool)) !Payload {
     const verified = try offer.authenticate(current);

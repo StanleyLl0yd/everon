@@ -7,6 +7,7 @@ Desktop.ini
 .env.*
 *.local
 /build/
+/build-macos/
 /.zig-cache/
 /zig-out/
 *.exe
