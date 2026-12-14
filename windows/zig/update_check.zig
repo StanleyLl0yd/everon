@@ -201,6 +201,8 @@ test "cancelled download does not start a network session" {
 }
 
 test "diagnostic only: published 3.3.1 signed discovery" {
+    const embedded_key = @embedFile("update_public_key.hex");
+    std.debug.print("LIVE_DISCOVERY embedded key bytes: {d}; LF: {}; CR: {}\n", .{ embedded_key.len, embedded_key[embedded_key.len - 1] == '\n', std.mem.indexOfScalar(u8, embedded_key, '\r') != null });
     const current: protocol.Version = .{ 3, 3, 0 };
     const latest = fetchLatest() catch |err| {
         std.debug.print("LIVE_DISCOVERY api failed: {s}\n", .{@errorName(err)});

@@ -168,6 +168,16 @@ pub fn authenticatePinned(data: []const u8, signature: []const u8, current: Vers
     return authenticated(data, signature, modulus, current);
 }
 
+test "embedded publisher key is canonical or explicitly unconfigured" {
+    if (std.mem.eql(u8, pinned_key_text, "UNCONFIGURED\n")) {
+        try std.testing.expectError(error.SigningKeyUnavailable, pinnedModulus());
+        return;
+    }
+    const modulus = try pinnedModulus();
+    try std.testing.expect(modulus[0] >= 128);
+    try std.testing.expect(modulus[383] & 1 == 1);
+}
+
 const fixture = "everon-update-v1\nversion=3.3.1\ncommit=0123456789abcdef0123456789abcdef01234567\nwindows-x64=967168:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nwindows-arm64=851456:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nmacos-universal=1170588:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\n";
 test "signed manifest fixture and rejection of changed bytes, signatures, key, version" {
     const modulus = try readHex(384, "96ceb7d8c5a9293e2012ef7b019391722bc858d3b96c36a8b35006a56655cc53dcb2ca1540457aaa6b1ab0b14926b2df27b6f48abb94d23f49d9f5d9e1a7d083c561d8e4bdf434952ffb9a815659f25013684e88c5c4ce032125462dc2c1fc9b55f5b9dbbe4ed79d21e7174301018b24b64d7bca91cdd79ae28989dd42213095dde6e67ab10941e405a9daf789eebd0f78be7d5d47595401664ef06ee179d3392c9fbfe4ca91684625c96571020b9eb361b7af83cbc61eef898a4b78434d3f10d97c48cb440121da022bdb9dc2986b849d8f6771d5aa690e2457ab03585a6228244387897dbfaefd39c5641981e3769c0bf79f7a63476e40fde57b3e2182a51e161fe04d1dab6a9a27cfd71a46009af4e6db8decd11fcc8d343a878ab93a68928d8461e32d693678375bc4b50bb73935517468d2303a2b065651a4e4f863c81eb70183a28cbb362c7561520e8883ff2057cf7e69c1023ea797368df3d0c019bc7356239aaa951a458f733cd2953c4713c862f944c863b1423f301f1d366d5779");
