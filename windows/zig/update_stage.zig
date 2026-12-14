@@ -355,25 +355,17 @@ pub fn prepare(offer: *const update.Offer, current: protocol.Version, payload: [
     try refuseElevation(token);
     const original = try currentExecutable();
     errdefer _ = CloseHandle(original.handle);
-    var parent = original.path;
-    parent.len = std.mem.lastIndexOfScalar(u16, parent.slice(), '\\') orelse return error.InvalidPath;
-    parent.data[parent.len] = 0;
+    const parent = try parentPath(&original.path);
     const root = try createPrivateRoot(&parent, token);
     var stage: Stage = .{ .original = original.path, .original_handle = original.handle, .original_info = original.info, .root = root.path, .root_handle = root.handle };
-    // Stage owns the handles from here. Avoid closing the original twice.
-    const result = prepareFiles(&stage, offer, payload, asset, root.info.volume);
-    if (result) |_| {
-        _ = stage.reauthenticate(current) catch |err| {
-            stage.original_handle = null;
-            stage.discard();
-            return err;
-        };
-        return stage;
-    } else |err| {
+    errdefer {
+        // The outer errdefer closes the original executable handle.
         stage.original_handle = null;
         stage.discard();
-        return err;
     }
+    try prepareFiles(&stage, offer, payload, asset, root.info.volume);
+    _ = try stage.reauthenticate(current);
+    return stage;
 }
 fn prepareFiles(stage: *Stage, offer: *const update.Offer, payload: []const u8, asset: protocol.Asset, volume: u32) !void {
     if (volume != stage.original_info.volume) return error.WrongVolume;

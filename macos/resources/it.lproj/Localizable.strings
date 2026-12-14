@@ -49,7 +49,6 @@
 "update_current" = "Hai già l’ultima versione di Everon.";
 "update_failed" = "Impossibile controllare o verificare l’aggiornamento. Riprova più tardi.";
 "update_available" = "Nuova versione disponibile: ";
-"update_open_release" = "Aprire la pagina ufficiale della versione?";
 "update_release_page" = "Pagina della versione";
 "update_download" = "Scarica aggiornamento";
 "update_downloading" = "Download e verifica dell’aggiornamento…";

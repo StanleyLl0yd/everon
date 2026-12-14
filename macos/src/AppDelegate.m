@@ -454,7 +454,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
 
 - (void)toggleEnabled:(id)sender {
     (void)sender;
-    [self setEnabled:!self.enabled clearTimer:YES notify:YES];
+    [self setEnabledAndRestartTimer:!self.enabled];
 }
 
 - (NSTimeInterval)remaining {
@@ -478,13 +478,13 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     }
 }
 
-- (void)setEnabled:(BOOL)enabled clearTimer:(BOOL)clearTimer notify:(BOOL)notify {
+- (void)setEnabledAndRestartTimer:(BOOL)enabled {
     self.enabled = enabled;
-    if (clearTimer) [self startConfiguredTimer];
+    [self startConfiguredTimer];
     [self persistState];
     [self refreshRuntime];
     [self rebuildMenu];
-    if (notify && !self.powerFailed) [self notify:[Localization string:self.enabled ? @"notification_enabled" : @"notification_disabled"]];
+    if (!self.powerFailed) [self notify:[Localization string:self.enabled ? @"notification_enabled" : @"notification_disabled"]];
 }
 
 - (void)refreshRuntime {
@@ -589,7 +589,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setInteger:EveronDuration forKey:@"TimerMode"];
     [defaults setInteger:minutes forKey:@"TimerDuration"];
-    [self setEnabled:YES clearTimer:YES notify:YES];
+    [self setEnabledAndRestartTimer:YES];
 }
 
 - (void)showCustomTimer:(id)sender {
@@ -648,7 +648,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     [defaults setInteger:EveronUntil forKey:@"TimerMode"];
     [defaults setInteger:time.hour forKey:@"TimerHour"];
     [defaults setInteger:time.minute forKey:@"TimerMinute"];
-    [self setEnabled:YES clearTimer:YES notify:YES];
+    [self setEnabledAndRestartTimer:YES];
     } @finally { self.dialogOpen = NO; [self flushPendingUpdate]; }
 }
 
