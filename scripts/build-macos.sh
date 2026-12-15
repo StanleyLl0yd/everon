@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cmake -S macos -B build-macos -DCMAKE_BUILD_TYPE=Release '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DEVERON_WARNINGS_AS_ERRORS=ON
+cmake -S macos -B build-macos -DCMAKE_BUILD_TYPE=Release '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DEVERON_WARNINGS_AS_ERRORS=ON
 cmake --build build-macos --config Release --parallel
 ctest --test-dir build-macos --output-on-failure -C Release
 app="build-macos/Everon.app"
@@ -8,6 +8,12 @@ binary="$app/Contents/MacOS/Everon"
 archs=$(lipo -archs "$binary")
 [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]]
 plutil -lint "$app/Contents/Info.plist"
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")" == "15.0" ]]
+for arch in arm64 x86_64; do
+    minos=$(xcrun vtool -arch "$arch" -show-build "$binary" | awk '$1 == "minos" {print $2}')
+    [[ "$minos" == "15.0" || "$minos" == "15.0.0" ]]
+    echo "Verified $arch minimum macOS: $minos"
+done
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == "io.github.stanleyll0yd.everon" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")" == "Everon.icns" ]]
 major=$(awk '$2=="VER_MAJOR"{print $3}' src/Version.h)

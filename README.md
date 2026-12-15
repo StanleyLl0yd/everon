@@ -24,6 +24,8 @@ It's a small native app for Windows and macOS that lives in your system tray or 
 
 ## Get Everon
 
+**The next release (3.3.3) requires macOS 15 Sequoia or later.** The current published release, [3.3.2](https://github.com/StanleyLl0yd/everon/releases/tag/v3.3.2), remains available for macOS 13 Ventura and 14 Sonoma. On those systems, do not install 3.3.3 or later; existing updaters may still offer an incompatible release. Disable daily update checks in Settings if you remain on an older OS. Older macOS releases no longer receive regular security updates from Apple.
+
 **Version 3.3.2** — choose the build for your computer. Download sizes for this release: Windows x64 1.07 MiB, ARM64 980 KiB, macOS Universal 2 ZIP 1.18 MiB.
 
 | Platform | Download |

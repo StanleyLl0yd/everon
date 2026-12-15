@@ -528,3 +528,7 @@ The final goal is a codebase containing only the complexity required to implemen
 - Preserve all required checks, independent approvals, repository protections, security boundaries, full repository-wide audits, and release acceptance criteria.
 - If execution limits prevent further waiting, persist exact workflow IDs, commit SHAs, PR numbers, pending checks, and the next executable action in the canonical checkpoint.
 - Distinguish temporary CI dependencies from genuine external blockers requiring owner intervention.
+
+## macOS compatibility baseline
+
+- Owner decision (2026-12-15): require macOS 15 Sequoia or newer for new releases. Retain native Universal 2 (arm64 and x86_64), the mandatory native acceptance suite, and the existing signed update trust model. Verify the deployment target in both Mach-O slices and Info.plist. Preserve immutable release 3.3.2 for older macOS 13/14 installations; do not recommend installing newer incompatible releases on those systems. The hosted CI OS is independent of the minimum deployment target.
