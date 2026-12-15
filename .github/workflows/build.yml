@@ -100,6 +100,7 @@ jobs:
 
   update-protocol:
     name: Update manifest signing
+    needs: [build, macos, arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -109,6 +110,23 @@ jobs:
           persist-credentials: false
       - name: Test release signer
         run: python3 scripts/sign-update-manifest.py --self-test
+      - name: Download verified x64 build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Everon-x64
+          path: release/build/Release
+      - name: Download verified ARM64 build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Everon-arm64
+          path: release/arm64
+      - name: Download verified macOS build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Everon-macOS-universal
+          path: release/macos
+      - name: Verify configured publisher key in actual build artifacts
+        run: python3 scripts/sign-update-manifest.py --verify-build-keys
 
   dispatch-requested-release:
     name: Dispatch requested release
