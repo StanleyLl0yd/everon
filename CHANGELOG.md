@@ -7,7 +7,7 @@ All notable changes to Everon are documented in this file.
 
 ---
 
-## Unreleased
+## 3.3.3
 
 - Raise the minimum macOS version to 15 Sequoia; keep Universal 2 (Apple Silicon and Intel). Validate the deployment target in both Mach-O slices and the bundle plist. On macOS 13/14, stay on [3.3.2](https://github.com/StanleyLl0yd/everon/releases/tag/v3.3.2) until the OS is upgraded; do not install the new release even if an older updater offers it.
 - Verify the pinned publisher key in all three actual build artifacts, including both macOS slices, before signing and publication. Use macOS 26 hosted CI without relaxing native acceptance.
