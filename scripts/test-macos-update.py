@@ -139,7 +139,7 @@ def sha(path):
 def build_app(source, build):
     run("cmake", "-S", source / "macos", "-B", build,
         "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64",
-        "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0", "-DEVERON_WARNINGS_AS_ERRORS=ON")
+        "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0", "-DEVERON_WARNINGS_AS_ERRORS=ON")
     run("cmake", "--build", build, "--target", "Everon", "--parallel")
     app = build / "Everon.app"
     shutil.copyfile(REPO / "LICENSE", app / "Contents/Resources/LICENSE.txt")
