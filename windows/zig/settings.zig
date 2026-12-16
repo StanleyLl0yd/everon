@@ -248,6 +248,25 @@ fn executableToken(command: []const u16) []const u16 {
     return command;
 }
 
+fn comparableAutoStartPath(raw: []const u16) []const u16 {
+    const prefix = w("\\\\?\\");
+    const plain = if (std.mem.startsWith(u16, raw, prefix)) raw[prefix.len..] else raw;
+    if (plain.len < 4 or !((plain[0] >= 'A' and plain[0] <= 'Z') or (plain[0] >= 'a' and plain[0] <= 'z')) or plain[1] != ':' or plain[2] != '\\') return raw;
+    var pieces = std.mem.splitScalar(u16, plain[3..], '\\');
+    while (pieces.next()) |piece| {
+        if (piece.len == 0 or std.mem.eql(u16, piece, w(".")) or std.mem.eql(u16, piece, w("..")) or
+            std.mem.indexOfScalar(u16, piece, ':') != null or std.mem.indexOfScalar(u16, piece, '/') != null or piece[piece.len - 1] == '.' or piece[piece.len - 1] == ' ')
+            return raw;
+    }
+    return plain;
+}
+
+fn sameAutoStartPath(a: []const u16, b: []const u16) bool {
+    const left = comparableAutoStartPath(a);
+    const right = comparableAutoStartPath(b);
+    return CompareStringOrdinal(left.ptr, @intCast(left.len), right.ptr, @intCast(right.len), 1) == 2;
+}
+
 pub fn autoStartEnabled() bool {
     const key = open(run_path) orelse return false;
     defer _ = RegCloseKey(key);
@@ -279,7 +298,7 @@ pub fn autoStartEnabled() bool {
     var exe_storage: WideBuffer = .{};
     defer exe_storage.deinit();
     const executable = executablePath(&exe_storage) orelse return false;
-    return CompareStringOrdinal(token.ptr, @intCast(token.len), executable.ptr, @intCast(executable.len), 1) == 2;
+    return sameAutoStartPath(token, executable);
 }
 
 pub fn setAutoStart(enable: bool) bool {
@@ -388,4 +407,12 @@ test "autostart path token parsing" {
     try std.testing.expect(std.mem.eql(u16, executableToken(w("\"C:\\Some Folder\\Everon.exe\" /argument")), w("C:\\Some Folder\\Everon.exe")));
     try std.testing.expect(std.mem.eql(u16, executableToken(w("C:\\Everon.exe /argument")), w("C:\\Everon.exe")));
     try std.testing.expectEqual(@as(usize, 0), executableToken(w("\"C:\\Everon.exe")).len);
+}
+
+test "autostart recognizes the same ordinary and extended local executable path" {
+    try std.testing.expect(sameAutoStartPath(w("C:\\Some Folder\\Everon.exe"), w("\\\\?\\c:\\Some Folder\\Everon.exe")));
+    try std.testing.expect(sameAutoStartPath(w("\\\\?\\C:\\Everon.exe"), w("c:\\Everon.exe")));
+    try std.testing.expect(!sameAutoStartPath(w("C:\\Everon.exe"), w("\\\\?\\C:\\Other\\Everon.exe")));
+    try std.testing.expect(!sameAutoStartPath(w("C:\\Everon.exe"), w("\\\\?\\C:\\.\\Everon.exe")));
+    try std.testing.expect(!sameAutoStartPath(w("C:\\Everon.exe"), w("\\\\?\\C:\\Everon.exe.")));
 }
