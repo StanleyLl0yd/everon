@@ -26,7 +26,7 @@ It's a small native app for Windows and macOS that lives in your system tray or 
 
 **Starting with 3.3.3, Everon requires macOS 15 Sequoia or later.** The last release targeting older systems, [3.3.2](https://github.com/StanleyLl0yd/everon/releases/tag/v3.3.2), remains available for macOS 13 Ventura and 14 Sonoma. On those systems, do not install 3.3.3 or later; existing updaters may still offer an incompatible release. Disable daily update checks in Settings if you remain on an older OS. Consult Apple's security release information for the current OS support status.
 
-**Version 3.3.3** — choose the build for your computer.
+**Version 3.3.4** — choose the build for your computer.
 
 | Platform | Download |
 | --- | --- |

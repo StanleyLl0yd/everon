@@ -7,6 +7,15 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## 3.3.4
+
+- Correct Windows autostart path recognition after signed self-update, including equivalent extended local paths. Preserve enabled and disabled Run registration across replacement and rollback; distinguish other-path, unavailable and oversized registrations without silently rewriting them. Registration alone does not guarantee actual sign-in startup.
+- Fail closed when a persisted timer configuration is damaged or incomplete. Reconcile duration deadlines after clock changes and before update handoff; cap restored duration to its configured maximum. Guard linked profile writes so a partial save cannot re-enable an inconsistent timer, and report failed settings restoration.
+- Report failed Windows execution-state requests in the tray instead of claiming normal operation. Suspend optional synthetic input while power requests are failing and resume it after recovery.
+- On macOS, distinguish login registration from pending system approval and provide access to Login Items settings. Reject signed update bundles with incompatible or invalid declared or Mach-O deployment minimums before replacement. Use continuous-clock launch deadlines, retain private recovery instructions and avoid unsafe rollback on uncertain launch completion.
+- Extend native regression coverage to 42 Windows unit tests, 12 timer lifecycle cases, enabled/disabled signed update and rollback transactions on both Windows architectures, and four signed macOS application replacement/recovery scenarios. Clarify independent publisher verification, release serialization and pre-auto-merge checks.
+- Preserve macOS 15+ Universal 2, the existing RSA-3072 publisher pin, signed metadata format, licensing and native architecture. Documented hosted Shell exceptions and separate physical acceptance limits remain. Windows binaries are not Authenticode-signed; macOS remains ad-hoc signed, not notarized.
+
 ## 3.3.3
 
 - Raise the minimum macOS version to 15 Sequoia; keep Universal 2 (Apple Silicon and Intel). Validate the deployment target in both Mach-O slices and the bundle plist. On macOS 13/14, stay on [3.3.2](https://github.com/StanleyLl0yd/everon/releases/tag/v3.3.2) until the OS is upgraded; do not install the new release even if an older updater offers it.
