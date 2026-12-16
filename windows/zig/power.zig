@@ -56,6 +56,10 @@ pub const Power = struct {
     active: bool = false,
     display: bool = false,
 
+    pub fn keyAllowed(self: Power, enabled: bool, paused: bool, failed: bool, vk: u16) bool {
+        return enabled and !paused and !failed and self.active and vk != 0 and validKey(vk);
+    }
+
     pub fn apply(self: *Power, decision: Decision) bool {
         return self.applyWith(decision, SetThreadExecutionState);
     }
@@ -151,7 +155,10 @@ test "execution-state ownership and retry do not change state on failure" {
     try std.testing.expect(power.applyWith(.{}, fail));
     try std.testing.expect(!power.applyWith(.{ .prevent_sleep = true }, fail));
     try std.testing.expect(!power.active);
+    try std.testing.expect(!power.keyAllowed(true, false, true, 0x7e));
     try std.testing.expect(power.applyWith(.{ .prevent_sleep = true }, succeed));
+    try std.testing.expect(power.keyAllowed(true, false, false, 0x7e));
+    try std.testing.expect(!power.keyAllowed(true, true, false, 0x7e));
     try std.testing.expectEqual(continuous | system_required, observed_flags);
     try std.testing.expect(power.applyWith(.{ .prevent_sleep = true }, succeed));
     try std.testing.expectEqual(@as(u32, 1), calls);
@@ -159,6 +166,8 @@ test "execution-state ownership and retry do not change state on failure" {
     try std.testing.expectEqual(continuous | system_required | display_required, observed_flags);
     try std.testing.expect(!power.applyWith(.{}, fail));
     try std.testing.expect(power.active and power.display);
+    try std.testing.expect(!power.keyAllowed(false, false, true, 0x7e));
+    try std.testing.expect(!power.keyAllowed(true, false, true, 0x7e));
     try std.testing.expect(power.applyWith(.{}, succeed));
     try std.testing.expectEqual(continuous, observed_flags);
     try std.testing.expect(!power.active and !power.display);

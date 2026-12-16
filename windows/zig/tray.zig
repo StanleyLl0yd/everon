@@ -49,17 +49,21 @@ fn copy(dst: []u16, src: []const u16) void {
     @memcpy(dst[0..n], src[0..n]);
     dst[n] = 0;
 }
-pub fn status(s: cfg.Settings, paused: bool, display: bool) a.Text {
+pub fn status(s: cfg.Settings, paused: bool, display: bool, failed: bool) a.Text {
     var t: a.Text = .{};
     const lang = s.language;
     const ru = lang == .russian;
+    if (failed) {
+        t.add(l.get(lang, .StatusPowerFailure));
+        return t;
+    }
     t.add(l.get(lang, if (s.enabled) .TooltipEnabled else .TooltipDisabled));
     if (!s.enabled) return t;
     if (paused) {
         t.add(w(" • "));
         t.add(l.get(lang, .StatusBatterySaverPaused));
     }
-    if (s.virtual_key >= 0x7e and s.virtual_key <= 0x80) {
+    if (!paused and s.virtual_key >= 0x7e and s.virtual_key <= 0x80) {
         t.add(w(" • F"));
         t.number(s.virtual_key - 0x6f, 1);
         t.add(w("/"));
@@ -151,13 +155,13 @@ pub const Tray = struct {
         if (self.active != null) _ = DestroyIcon(self.active);
         self.* = .{};
     }
-    pub fn refresh(self: *Tray, s: cfg.Settings, paused: bool, display: bool) void {
+    pub fn refresh(self: *Tray, s: cfg.Settings, paused: bool, display: bool, failed: bool) void {
         if (!self.added) return;
-        const t = status(s, paused, display);
+        const t = status(s, paused, display, failed);
         var next = self.data;
         @memset(&next.tip, 0);
         copy(&next.tip, t.slice());
-        next.icon = self.icon(s.enabled);
+        next.icon = self.icon(s.enabled and !failed);
         next.flags = refreshFlags(&self.data, &next);
         if (next.flags == 0) return;
         if (Shell_NotifyIconW(1, &next) != 0) self.data = next;
@@ -170,9 +174,9 @@ pub const Tray = struct {
         self.data.info_flags = if (warning) 2 else 1;
         _ = Shell_NotifyIconW(1, &self.data);
     }
-    pub fn menu(self: *Tray, s: cfg.Settings, paused: bool, display: bool, dialog: H) u32 {
+    pub fn menu(self: *Tray, s: cfg.Settings, paused: bool, display: bool, failed: bool, dialog: H) u32 {
         const owner = dialog orelse self.data.hwnd orelse return 0;
-        const menu_handle = buildMenu(s, paused, display, dialog != null) orelse return 0;
+        const menu_handle = buildMenu(s, paused, display, failed, dialog != null) orelse return 0;
         defer _ = DestroyMenu(menu_handle);
         var point: a.Point = .{ .x = 0, .y = 0 };
         if (GetCursorPos(&point) == 0) return 0;
@@ -189,10 +193,10 @@ fn refreshFlags(previous: *const Notify, next: *const Notify) u32 {
     return flags;
 }
 
-fn buildMenu(s: cfg.Settings, paused: bool, display: bool, dialog_open: bool) H {
+fn buildMenu(s: cfg.Settings, paused: bool, display: bool, failed: bool, dialog_open: bool) H {
     const menu_handle = CreatePopupMenu() orelse return null;
     const lang = s.language;
-    const t = status(s, paused, display);
+    const t = status(s, paused, display, failed);
     _ = AppendMenuW(menu_handle, a.MF_GRAYED, 0, t.slice().ptr);
     _ = AppendMenuW(menu_handle, a.MF_SEPARATOR, 0, null);
     _ = AppendMenuW(menu_handle, a.MF_STRING, a.IDM_TOGGLE, l.get(lang, if (s.enabled) .MenuDisable else .MenuEnable).ptr);
@@ -241,7 +245,7 @@ test "native tray menu has all commands and checks only the selected active dura
     var settings: cfg.Settings = .{ .enabled = true, .language = .english, .timer = .{ .mode = .duration, .duration_minutes = 30 } };
     for ([_]bool{ true, false }) |active| {
         settings.enabled = active;
-        const menu_handle = buildMenu(settings, false, false, false) orelse return error.MenuCreationFailed;
+        const menu_handle = buildMenu(settings, false, false, false, false) orelse return error.MenuCreationFailed;
         defer _ = DestroyMenu(menu_handle);
         try std.testing.expectEqual(@as(i32, 10), GetMenuItemCount(menu_handle));
         try std.testing.expectEqual(@as(u32, 40001), GetMenuItemID(menu_handle, 2));
@@ -273,9 +277,17 @@ test "tray tooltip copy preserves termination and does not split a surrogate pai
 
 test "modal tray menu keeps only toggle and exit actions" {
     const settings: cfg.Settings = .{};
-    const menu_handle = buildMenu(settings, false, false, true) orelse return error.MenuCreationFailed;
+    const menu_handle = buildMenu(settings, false, false, false, true) orelse return error.MenuCreationFailed;
     defer _ = DestroyMenu(menu_handle);
     try std.testing.expectEqual(@as(i32, 5), GetMenuItemCount(menu_handle));
     try std.testing.expectEqual(@as(u32, 40001), GetMenuItemID(menu_handle, 2));
     try std.testing.expectEqual(@as(u32, 40004), GetMenuItemID(menu_handle, 4));
+}
+
+test "power failure is displayed instead of claiming enabled or disabled" {
+    for ([_]bool{ true, false }) |enabled| {
+        const settings: cfg.Settings = .{ .enabled = enabled, .language = .english, .virtual_key = 0x7e };
+        const text = status(settings, false, true, true);
+        try std.testing.expect(std.mem.eql(u16, text.slice(), l.get(.english, .StatusPowerFailure)));
+    }
 }

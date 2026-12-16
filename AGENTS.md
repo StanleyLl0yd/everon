@@ -520,7 +520,8 @@ The final goal is a codebase containing only the complexity required to implemen
 - Pending, queued, or running GitHub Actions workflows are temporary execution states, not terminal development blockers.
 - Never terminate an otherwise productive development session solely because CI is running.
 - Continue independent high-value implementation, testing, review, or remediation while awaiting CI results.
-- Enable protected auto-merge for eligible, reviewed, and authorized pull requests.
+- Enable protected auto-merge for eligible, reviewed, and authorized pull requests. Before enabling it, verify the exact candidate's independent approvals and all applicable checks not enforced by branch rules (including SonarCloud when configured). Review the exact diff and re-evaluate on head changes; a green required-context subset is not a substitute for the complete acceptance policy.
+- Once a release-request or signing-dry-run PR is integrated, keep subsequent main merges and auto-merge queues paused until the exact qualified SHA dispatch is confirmed; do not advance main during an active release. If main has advanced and dispatch refused the stale SHA, qualify the current exact main with all required checks, verify its unchanged authorized request and version and absence of an existing release or active dispatch, then use the existing exact-SHA manual dispatch fallback. Never disable the SHA check or create a new tag solely to recover dispatch.
 - Use event-driven workflows for deterministic downstream integration and release steps where appropriate.
 - When no independent work remains, use bounded, resource-efficient waiting where supported by the execution environment.
 - Resume from existing workflow results without restarting completed work.
@@ -531,4 +532,4 @@ The final goal is a codebase containing only the complexity required to implemen
 
 ## macOS compatibility baseline
 
-- Owner decision (2026-12-15): require macOS 15 Sequoia or newer for new releases. Retain native Universal 2 (arm64 and x86_64), the mandatory native acceptance suite, and the existing signed update trust model. Verify the deployment target in both Mach-O slices and Info.plist. Preserve immutable release 3.3.2 for older macOS 13/14 installations; do not recommend installing newer incompatible releases on those systems. The hosted CI OS is independent of the minimum deployment target.
+- Owner decision (2026-12-15): require macOS 15 Sequoia or newer for new releases. Retain native Universal 2 (arm64 and x86_64), the mandatory native acceptance suite, and the existing signed update trust model. Verify the deployment target in both Mach-O slices and Info.plist. Preserve the published release 3.3.2 for older macOS 13/14 installations; do not recommend installing newer incompatible releases on those systems. The hosted CI OS is independent of the minimum deployment target.

@@ -56,3 +56,7 @@
 "update_install_confirm" = "The update is verified. Install it and restart Everon now?";
 "update_install_failed" = "The update could not be installed safely. Open the official release page for manual installation?";
 "update_install_restart" = "Install and restart";
+"update_recovery_instructions" = "The update was interrupted or did not finish cleanly. Keep this private recovery folder. The installed application and install/Everon.app may contain different versions; do not assume which is the original. Quit all Everon instances before any manual replacement. Use a verified official release compatible with your macOS version. Do not remove quarantine or bypass Gatekeeper. See the official release page and update documentation for recovery.";
+"settings_login_pending" = "Login item registered; approval required";
+"settings_login_unavailable" = "Login item unavailable";
+"settings_open_login_items" = "Open Login Items";

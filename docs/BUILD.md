@@ -50,4 +50,24 @@ The hashes must match. On macOS:
 shasum -a 256 -c Everon-macOS-universal.zip.sha256
 ```
 
+### Verify publisher-signed metadata
+
+The checksums above detect corruption but are not independent publisher authentication if downloaded from the same release page. Windows binaries have no Authenticode signature; macOS ad-hoc signing is not Developer ID authentication or notarization. The pinned RSA-3072 signature protects the update envelope, not OS launch approval. Protected Git tags alone do not make the release assets immutable.
+
+For manual installation, the existing independent verifier can authenticate all three payloads together. On a trusted macOS/Linux environment with Python 3, OpenSSL and GitHub CLI, use a trusted source revision and confirm the tag/commit against an independently trusted record. For example, for 3.3.3 the recorded source is `e5a350fe82196ff51dff0645a8f6078b6d3b5b0b`:
+
+```sh
+git clone --branch v3.3.3 --depth 1 https://github.com/StanleyLl0yd/everon.git everon-verify
+cd everon-verify
+test "$(git rev-parse HEAD)" = e5a350fe82196ff51dff0645a8f6078b6d3b5b0b || exit 1
+mkdir -p release/build/Release release/arm64 release/macos release/update
+gh release download v3.3.3 --repo StanleyLl0yd/everon -D release/build/Release -p Everon.exe
+gh release download v3.3.3 --repo StanleyLl0yd/everon -D release/arm64 -p Everon-arm64.exe
+gh release download v3.3.3 --repo StanleyLl0yd/everon -D release/macos -p Everon-macOS-universal.zip
+gh release download v3.3.3 --repo StanleyLl0yd/everon -D release/update -p 'everon-update-v1.*'
+python3 scripts/sign-update-manifest.py --verify-only --tag v3.3.3 --commit e5a350fe82196ff51dff0645a8f6078b6d3b5b0b
+```
+
+Run in a fresh directory and stop on any error. Substitute only the intended official tag and independently established exact source SHA for another release; never use a public key from the downloaded payload or metadata as the trust anchor. This verifier needs no private key. It checks the signed metadata against the expected source/version, exact three payloads and configured publisher pin. Do not install files that fail verification, remove quarantine, or bypass OS or organization controls. If no independently trusted publisher key/source is available, first-install trust still depends on obtaining it authentically.
+
 The release includes project and Zig notices in `LICENSES.txt`; this file is not required to run the application. See [license](../LICENSE) and [repository rules](../AGENTS.md).

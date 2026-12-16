@@ -2,6 +2,8 @@
 #import "UpdateStage.h"
 #import "UpdateManifest.h"
 #import "UpdateCheck.h"
+#import "RuntimePolicy.h"
+#import "Localization.h"
 #import <AppKit/AppKit.h>
 #import <Security/Security.h>
 #include <errno.h>
@@ -211,6 +213,24 @@ BOOL EveronStartUpdateHelper(NSURL *stage) {
     return ok;
 }
 
+static void pumpLaunchEvents(void) {
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, true);
+}
+static BOOL writeRecoveryNote(int stageFD) {
+    NSString *text = [NSString stringWithFormat:@"%@\n\nhttps://github.com/StanleyLl0yd/everon/releases\nhttps://github.com/StanleyLl0yd/everon/blob/main/docs/UPDATE.md\n",
+        [Localization string:@"update_recovery_instructions"]];
+    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data.length) return NO;
+    int fd = openat(stageFD, "Recovery.txt", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return NO;
+    BOOL ok = write(fd, data.bytes, data.length) == (ssize_t)data.length && fsync(fd) == 0;
+    if (close(fd) != 0) ok = NO;
+    return ok && fsync(stageFD) == 0;
+}
+static void revealRecovery(int stageFD, NSURL *stage) {
+    if (sameDirectory(stageFD, stage))
+        [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[stage URLByAppendingPathComponent:@"Recovery.txt"]]];
+}
 static NSRunningApplication *launchBundle(NSURL *bundle, NSArray<NSString *> *arguments, BOOL *completed) {
     NSWorkspaceOpenConfiguration *configuration = NSWorkspaceOpenConfiguration.configuration;
     configuration.activates = NO;
@@ -223,9 +243,8 @@ static NSRunningApplication *launchBundle(NSURL *bundle, NSArray<NSString *> *ar
         (void)error;
         dispatch_async(dispatch_get_main_queue(), ^{ launched = app; done = YES; });
     }];
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:30];
-    while (!done && deadline.timeIntervalSinceNow > 0)
-        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    NSTimeInterval deadline = EveronContinuousNow() + 30;
+    while (!done && EveronContinuousNow() < deadline) pumpLaunchEvents();
     *completed = done;
     return launched;
 }
@@ -244,9 +263,8 @@ static BOOL stopFailedLaunch(NSRunningApplication *app, NSURL *original, NSURL *
     if (!app || app.terminated) return noRunningApplicationAt(original);
     if (!applicationMatches(app, original, executable)) return NO;
     [app terminate];
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
-    while (!app.terminated && deadline.timeIntervalSinceNow > 0)
-        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    NSTimeInterval deadline = EveronContinuousNow() + 10;
+    while (!app.terminated && EveronContinuousNow() < deadline) pumpLaunchEvents();
     return app.terminated && noRunningApplicationAt(original);
 }
 static int installAfterExit(int stageFD, NSURL *stage, int parentFD, int originalFD,
@@ -273,7 +291,7 @@ static int installAfterExit(int stageFD, NSURL *stage, int parentFD, int origina
         EveronPreserveUpdateQuarantine(original, candidate);
     candidateFD = extracted ? openDirectory(candidate) : -1;
     if (candidateFD < 0 || !sameDirectory(installFD, install) || !safeParent(parentFD, parent) ||
-        !sameDirectory(originalFD, original) || !sameDirectory(candidateFD, candidate)) {
+        !sameDirectory(originalFD, original) || !sameDirectory(candidateFD, candidate) || !writeRecoveryNote(stageFD)) {
         if (candidateFD >= 0) close(candidateFD);
         close(installFD);
         goto restartOriginal;
@@ -283,14 +301,15 @@ static int installAfterExit(int stageFD, NSURL *stage, int parentFD, int origina
         close(candidateFD); close(installFD);
         goto restartOriginal;
     }
+    BOOL recovered = NO;
     if (swapped == EveronBundleSwapped && safeParent(parentFD, parent) && sameDirectory(candidateFD, original)) {
         BOOL completed = NO;
         NSRunningApplication *app = launchBundle(original, @[readyArgument, stage.lastPathComponent, token], &completed);
-        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:20];
+        NSTimeInterval deadline = EveronContinuousNow() + 20;
         BOOL ready = NO;
-        while (completed && applicationMatches(app, original, executable) && deadline.timeIntervalSinceNow > 0) {
+        while (completed && applicationMatches(app, original, executable) && EveronContinuousNow() < deadline) {
             if (readyMarkerMatches(stageFD, app.processIdentifier, token)) { ready = YES; break; }
-            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+            pumpLaunchEvents();
         }
         if (ready && safeParent(parentFD, parent) && sameDirectory(candidateFD, original) && sameDirectory(stageFD, stage)) {
             // The new process acknowledged normal initialization. Only now may
@@ -300,11 +319,15 @@ static int installAfterExit(int stageFD, NSURL *stage, int parentFD, int origina
                    safeParent(parentFD, parent) && sameDirectory(candidateFD, original) &&
                    EveronSwapUpdateBundles(parentFD, name, installFD, candidateFD, originalFD) == EveronBundleSwapped) {
             BOOL restarted = NO;
-            (void)launchBundle(original, @[], &restarted);
+            NSRunningApplication *restored = launchBundle(original, @[], &restarted);
+            recovered = restarted && applicationMatches(restored, original, executable);
         }
     }
     close(candidateFD); close(installFD);
-    if (result != 0) NSLog(@"Everon update did not complete; recovery files retained.");
+    if (result != 0) {
+        NSLog(@"Everon update did not complete; recovery files retained.");
+        if (!recovered) revealRecovery(stageFD, stage);
+    }
     return result;
 
 restartOriginal:

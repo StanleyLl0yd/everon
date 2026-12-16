@@ -56,3 +56,7 @@
 "update_install_confirm" = "Aggiornamento verificato. Installarlo e riavviare Everon?";
 "update_install_failed" = "Impossibile installare l’aggiornamento in sicurezza. Aprire la pagina ufficiale per l’installazione manuale?";
 "update_install_restart" = "Installa e riavvia";
+"update_recovery_instructions" = "L'aggiornamento è stato interrotto o non è terminato correttamente. Conservare questa cartella privata di ripristino. L'app installata e install/Everon.app possono contenere versioni diverse; non presumere quale sia l'originale. Chiudere tutte le istanze di Everon prima di qualsiasi sostituzione manuale. Usare una versione ufficiale verificata e compatibile con macOS. Non rimuovere la quarantena e non aggirare Gatekeeper. Consultare la pagina ufficiale e la documentazione di aggiornamento.";
+"settings_login_pending" = "Elemento di login registrato; approvazione richiesta";
+"settings_login_unavailable" = "Elemento di login non disponibile";
+"settings_open_login_items" = "Apri elementi di login";

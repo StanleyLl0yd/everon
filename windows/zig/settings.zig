@@ -77,10 +77,6 @@ fn write(key: HKEY, name: [*:0]const u16, kind: u32, value: anytype) bool {
     return RegSetKeyValueW(key, null, name, kind, &value, @sizeOf(@TypeOf(value))) == 0;
 }
 
-fn writeBool(key: HKEY, name: [*:0]const u16, value: bool) bool {
-    return write(key, name, reg_dword, @as(u32, @intFromBool(value)));
-}
-
 fn writeProfileValue(key: HKEY, name: [*:0]const u16, comptime kind: u32, value: anytype) bool {
     if (kind == reg_string) return writeString(key, name, value);
     return write(key, name, kind, value);
@@ -89,6 +85,9 @@ fn writeProfileValue(key: HKEY, name: [*:0]const u16, comptime kind: u32, value:
 fn writeString(key: HKEY, name: [*:0]const u16, value: [:0]const u16) bool {
     return RegSetKeyValueW(key, null, name, reg_string, value.ptr, @intCast((value.len + 1) * 2)) == 0;
 }
+
+pub const AutoStartStatus = enum { absent, registered, different_path, unavailable, unsupported };
+pub const AutoStartWrite = enum { ok, failed, path_too_long };
 
 pub const Settings = struct {
     period_sec: u32 = 59,
@@ -99,6 +98,7 @@ pub const Settings = struct {
     notify_toggle: bool = false,
     auto_update: bool = true,
     auto_start: bool = false,
+    auto_start_status: AutoStartStatus = .absent,
     enabled: bool = true,
     language: loc.Language = .english,
     hotkey: Hotkey = .{},
@@ -193,6 +193,11 @@ pub const Settings = struct {
         return ok;
     }
 
+    pub fn refreshAutoStart(self: *Settings) void {
+        self.auto_start_status = autoStartStatus();
+        self.auto_start = self.auto_start_status == .registered;
+    }
+
     pub fn markChanges(self: *Settings, original: Settings) void {
         var a = self.*;
         var b = original;
@@ -200,6 +205,8 @@ pub const Settings = struct {
         b.dirty = false;
         a.auto_start = false;
         b.auto_start = false;
+        a.auto_start_status = .absent;
+        b.auto_start_status = .absent;
         a.timer.monotonic_deadline_ms = 0;
         b.timer.monotonic_deadline_ms = 0;
         self.dirty = self.dirty or original.dirty or !std.meta.eql(a, b);
@@ -301,58 +308,79 @@ fn sameAutoStartPath(a: []const u16, b: []const u16) bool {
     return CompareStringOrdinal(left.ptr, @intCast(left.len), right.ptr, @intCast(right.len), 1) == 2;
 }
 
-pub fn autoStartEnabled() bool {
-    const key = open(run_path) orelse return false;
+const run_command_limit = 260;
+
+fn commandLengthSupported(path_length: usize) bool {
+    return path_length <= run_command_limit - 2;
+}
+
+pub fn autoStartStatus() AutoStartStatus {
+    var key: HKEY = null;
+    const opened = RegOpenKeyExW(hkcu, run_path, 0, key_read, &key);
+    if (opened == 2 or opened == 3) return .absent;
+    if (opened != 0) return .unavailable;
     defer _ = RegCloseKey(key);
 
     var bytes: u32 = 0;
     var kind: u32 = 0;
-    if (RegGetValueW(key, null, app_name, rrf_string, &kind, null, &bytes) != 0 or bytes < 2 or bytes % 2 != 0) return false;
+    const queried = RegGetValueW(key, null, app_name, rrf_string, &kind, null, &bytes);
+    if (queried == 2) return .absent;
+    if (queried != 0 or bytes < 2 or bytes % 2 != 0) return .unavailable;
     var stored_storage: WideBuffer = .{};
     defer stored_storage.deinit();
-    const stored_buffer = stored_storage.get(@as(usize, bytes) / 2 + 2) orelse return false;
-    var command = readString(key, app_name, stored_buffer, &kind) orelse return false;
+    const stored_buffer = stored_storage.get(@as(usize, bytes) / 2 + 2) orelse return .unavailable;
+    var command = readString(key, app_name, stored_buffer, &kind) orelse return .unavailable;
+    if (command.len > run_command_limit) return .unsupported;
     var expanded_storage: WideBuffer = .{};
     defer expanded_storage.deinit();
     if (kind == reg_expand_string) {
         const required = ExpandEnvironmentStringsW(command.ptr, null, 0);
-        if (required != 0) {
-            if (expanded_storage.get(required)) |expanded| {
-                const written = ExpandEnvironmentStringsW(command.ptr, expanded.ptr, @intCast(expanded.len));
-                if (written > 0 and written <= expanded.len) {
-                    const length = written - 1;
-                    expanded[length] = 0;
-                    command = expanded[0..length :0];
-                }
-            }
-        }
+        if (required == 0) return .unavailable;
+        if (required > run_command_limit + 1) return .unsupported;
+        const expanded = expanded_storage.get(required) orelse return .unavailable;
+        const written = ExpandEnvironmentStringsW(command.ptr, expanded.ptr, @intCast(expanded.len));
+        if (written == 0 or written > expanded.len) return .unavailable;
+        const length = written - 1;
+        expanded[length] = 0;
+        command = expanded[0..length :0];
     }
     const token = executableToken(command);
-    if (token.len == 0) return false;
+    if (token.len == 0) return .unavailable;
     var exe_storage: WideBuffer = .{};
     defer exe_storage.deinit();
-    const executable = executablePath(&exe_storage) orelse return false;
-    return sameAutoStartPath(token, executable);
+    const executable = executablePath(&exe_storage) orelse return .unavailable;
+    return if (sameAutoStartPath(token, executable)) .registered else .different_path;
 }
 
-pub fn setAutoStart(enable: bool) bool {
-    const key = create(run_path) orelse return false;
+pub fn autoStartEnabled() bool {
+    return autoStartStatus() == .registered;
+}
+
+pub fn setAutoStart(enable: bool) AutoStartWrite {
+    var exe_storage: WideBuffer = .{};
+    defer exe_storage.deinit();
+    const executable: [:0]const u16 = if (enable) executablePath(&exe_storage) orelse return .failed else w("");
+    if (enable and !commandLengthSupported(executable.len)) return .path_too_long;
+    const key = create(run_path) orelse return .failed;
     defer _ = RegCloseKey(key);
     if (!enable) {
         const status = RegDeleteValueW(key, app_name);
-        return status == 0 or status == 2;
+        return if (status == 0 or status == 2) .ok else .failed;
     }
-    var exe_storage: WideBuffer = .{};
-    defer exe_storage.deinit();
-    const executable = executablePath(&exe_storage) orelse return false;
     var command_storage: WideBuffer = .{};
     defer command_storage.deinit();
-    const command = command_storage.get(executable.len + 3) orelse return false;
+    const command = command_storage.get(executable.len + 3) orelse return .failed;
     command[0] = '"';
     @memcpy(command[1 .. 1 + executable.len], executable);
     command[executable.len + 1] = '"';
     command[executable.len + 2] = 0;
-    return writeString(key, app_name, command[0 .. executable.len + 2 :0]);
+    return if (writeString(key, app_name, command[0 .. executable.len + 2 :0])) .ok else .failed;
+}
+
+test "Run command length includes both quotes" {
+    try std.testing.expect(commandLengthSupported(258));
+    try std.testing.expect(!commandLengthSupported(259));
+    try std.testing.expect(!commandLengthSupported(32768));
 }
 
 test "persisted fields and runtime-only deadline have separate dirty state" {

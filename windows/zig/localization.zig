@@ -81,6 +81,12 @@ pub const StringID = enum {
     UpdateInstallConfirm,
     UpdateInstallFailed,
     ErrorSettingsRollback,
+    SettingsAutoStartOther,
+    SettingsAutoStartUnknown,
+    SettingsAutoStartUnsupported,
+    ErrorAutoStartChanged,
+    ErrorAutoStartLength,
+    StatusPowerFailure,
 };
 const names = [_][:0]const u16{ w("English"), w("Русский"), w("Français"), w("Deutsch"), w("Italiano"), w("Español") };
 const codes = [_][:0]const u16{ w("en"), w("ru"), w("fr"), w("de"), w("it"), w("es") };
@@ -112,7 +118,7 @@ const strings = blk: {
         .{ w("Respect Battery Saver"), w("Учитывать экономию заряда"), w("Respecter l'économiseur de batterie"), w("Energiesparmodus berücksichtigen"), w("Rispetta Risparmio batteria"), w("Respetar Ahorro de batería") },
         .{ w("Keep display on while on battery"), w("Не выключать экран от батареи"), w("Garder l'écran allumé sur batterie"), w("Display im Akkubetrieb eingeschaltet lassen"), w("Mantieni schermo acceso a batteria"), w("Mantener pantalla encendida con batería") },
         .{ w("Show notifications on Enable/Disable"), w("Показывать уведомления при вкл/выкл"), w("Afficher des notifications à l'activation/désactivation"), w("Benachrichtigungen bei Ein/Aus anzeigen"), w("Mostra notifiche su attiva/disattiva"), w("Mostrar notificaciones al activar/desactivar") },
-        .{ w("Start with Windows"), w("Запускать с Windows"), w("Démarrer avec Windows"), w("Mit Windows starten"), w("Avvia con Windows"), w("Iniciar con Windows") },
+        .{ w("Register for Windows startup"), w("Регистрировать автозапуск Windows"), w("Inscrire au démarrage Windows"), w("Für Windows-Autostart registrieren"), w("Registra avvio con Windows"), w("Registrar inicio con Windows") },
         .{ w("Toggle hotkey:"), w("Горячая клавиша:"), w("Raccourci de basculement:"), w("Umschalt-Tastenkombination:"), w("Tasto rapido di commutazione:"), w("Atajo de alternancia:") },
         .{ w("None"), w("Нет"), w("Aucun"), w("Keine"), w("Nessuno"), w("Ninguno") },
         .{ w("Indefinitely"), w("Бесконечно"), w("Indéfiniment"), w("Unbegrenzt"), w("Indefinitamente"), w("Indefinidamente") },
@@ -164,6 +170,12 @@ const strings = blk: {
         .{ w("The update is verified. Install it and restart Everon now?"), w("Обновление проверено. Установить его и перезапустить Everon?"), w("La mise à jour est vérifiée. L’installer et redémarrer Everon ?"), w("Das Update wurde geprüft. Jetzt installieren und Everon neu starten?"), w("Aggiornamento verificato. Installarlo e riavviare Everon?"), w("Actualización verificada. ¿Instalarla y reiniciar Everon?") },
         .{ w("The update could not be installed safely. Open the official release page for manual installation?"), w("Не удалось безопасно установить обновление. Открыть страницу релиза для ручной установки?"), w("Impossible d’installer la mise à jour en toute sécurité. Ouvrir la page officielle pour l’installer manuellement ?"), w("Das Update konnte nicht sicher installiert werden. Offizielle Release-Seite zur manuellen Installation öffnen?"), w("Impossibile installare l’aggiornamento in sicurezza. Aprire la pagina ufficiale per l’installazione manuale?"), w("No se pudo instalar la actualización de forma segura. ¿Abrir la página oficial para instalarla manualmente?") },
         .{ w("Settings could not be fully restored. Check the settings and autostart before restarting Everon."), w("Не удалось полностью восстановить настройки. Проверьте настройки и автозапуск перед перезапуском Everon."), w("Impossible de restaurer tous les paramètres. Vérifiez les paramètres et le démarrage automatique avant de redémarrer Everon."), w("Die Einstellungen konnten nicht vollständig wiederhergestellt werden. Prüfen Sie Einstellungen und Autostart vor dem Neustart von Everon."), w("Impossibile ripristinare tutte le impostazioni. Verificare le impostazioni e l'avvio automatico prima di riavviare Everon."), w("No se pudieron restaurar todos los ajustes. Compruebe los ajustes y el inicio automático antes de reiniciar Everon.") },
+        .{ w("Register startup (other path)"), w("Автозапуск (другой путь)"), w("Démarrage (autre chemin)"), w("Autostart (anderer Pfad)"), w("Avvio (altro percorso)"), w("Inicio (otra ruta)") },
+        .{ w("Startup registration unavailable"), w("Автозапуск: состояние неизвестно"), w("État du démarrage indisponible"), w("Autostartstatus unbekannt"), w("Stato avvio non disponibile"), w("Estado de inicio no disponible") },
+        .{ w("Startup command too long"), w("Команда автозапуска слишком длинная"), w("Commande de démarrage trop longue"), w("Autostartbefehl zu lang"), w("Comando di avvio troppo lungo"), w("Comando de inicio demasiado largo") },
+        .{ w("The startup registration changed externally. Reopen settings before editing it."), w("Запись автозапуска изменена извне. Откройте настройки повторно."), w("Le démarrage a changé en dehors d’Everon. Rouvrez les paramètres."), w("Der Autostart wurde extern geändert. Öffnen Sie die Einstellungen erneut."), w("L’avvio è stato modificato esternamente. Riaprire le impostazioni."), w("El inicio cambió externamente. Vuelva a abrir los ajustes.") },
+        .{ w("Windows startup requires a command of at most 260 characters, including quotes. Move Everon to a shorter path."), w("Команда автозапуска Windows ограничена 260 символами с кавычками. Переместите Everon в более короткий путь."), w("La commande de démarrage Windows est limitée à 260 caractères, guillemets compris. Déplacez Everon vers un chemin plus court."), w("Der Windows-Autostartbefehl darf einschließlich Anführungszeichen maximal 260 Zeichen enthalten. Verwenden Sie einen kürzeren Pfad."), w("Il comando di avvio Windows è limitato a 260 caratteri, virgolette incluse. Usare un percorso più corto."), w("El comando de inicio de Windows admite hasta 260 caracteres, incluidas las comillas. Use una ruta más corta.") },
+        .{ w("Power request failed; retry pending"), w("Ошибка запроса питания; ожидается повтор"), w("Échec de la demande d’alimentation ; nouvel essai prévu"), w("Energieanforderung fehlgeschlagen; neuer Versuch ausstehend"), w("Richiesta di alimentazione fallita; nuovo tentativo in attesa"), w("Falló la solicitud de energía; reintento pendiente") },
     };
 };
 
