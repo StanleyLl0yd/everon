@@ -38,7 +38,8 @@ pub fn main() u8 {
         .normal => if (!install.waitForUpdateGate()) return 1,
     }
     var settings=cfg.Settings.load(cfg.path);
-    if (!settings.enabled or settings.timer.expired() or settings.auto_update or cfg.autoStartEnabled()) return 2;
+    const expected_autostart = fixture.expectedAutoStart() catch return 2;
+    if (!settings.enabled or settings.timer.expired() or settings.auto_update or cfg.autoStartEnabled() != expected_autostart) return 2;
     settings.timer.restoreDeadline();
     var power:p.Power=.{};
     if (!power.apply(p.evaluate(settings.enabled,settings.keep_display,settings.respect_battery_saver,settings.allow_display_on_battery,p.query()))) return 3;

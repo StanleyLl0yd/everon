@@ -80,7 +80,7 @@ $acceptance=[ordered]@{
     architecture=[Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
     session=(Get-Process -Id $PID).SessionId
     shellPid=0; shellReference=''
-    transactionSuccess='FAIL'; transactionRollback='FAIL'
+    transactionSuccess='FAIL'; transactionRollback='FAIL'; transactionAutostart='FAIL'
     fullInstallation='NOT_RUN'; fullRollback='NOT_RUN'
 }
 function Get-NativeShellMode {
@@ -155,7 +155,14 @@ function Seed-State {
     New-ItemProperty $keyPath -Name TimerEndUtc -Value $deadline -PropertyType QWord -Force | Out-Null
     $deadline
 }
-function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[string]$windowClass='EveronMainWindow',[string]$windowTitle='Everon',[switch]$ReadOnlyParent) {
+function Assert-AutoStart([string]$command,[bool]$enabled) {
+    $present=(Test-Path -LiteralPath $runPath) -and 'Everon' -in @((Get-Item -LiteralPath $runPath).GetValueNames())
+    if ($enabled) {
+        if (!$present -or (Get-ItemPropertyValue -LiteralPath $runPath -Name Everon) -cne $command -or
+            (Get-Item -LiteralPath $runPath).GetValueKind('Everon') -ne [Microsoft.Win32.RegistryValueKind]::String) { throw 'Enabled autostart changed' }
+    } elseif ($present) { throw 'Unexpected autostart' }
+}
+function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[string]$windowClass='EveronMainWindow',[string]$windowTitle='Everon',[switch]$ReadOnlyParent,[switch]$AutoStart) {
     $directory=Join-Path $runtime ($name+' тест')
     New-Item -ItemType Directory -Path $directory | Out-Null
     $acl=[Security.AccessControl.DirectorySecurity]::new()
@@ -180,7 +187,16 @@ function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[s
     $timerEnd=Seed-State
     $deny=$null
     $denyApplied=$false
+    $ownsAutoStart=$false
+    $expectedCommand='"'+$original+'"'
     try {
+        if ($AutoStart) {
+            if (!(Test-Path -LiteralPath $runPath)) { New-Item -Path $runPath | Out-Null }
+            New-ItemProperty -LiteralPath $runPath -Name Everon -Value $expectedCommand -PropertyType String | Out-Null
+            $ownsAutoStart=$true
+            New-Item -ItemType File -Path (Join-Path $directory 'fixture-autostart-enabled') | Out-Null
+        }
+        Assert-AutoStart $expectedCommand ([bool]$AutoStart)
         if ($ReadOnlyParent) {
             $deny=[Security.AccessControl.FileSystemAccessRule]::new($identity.User,'CreateDirectories','None','None','Deny')
             $info=[IO.DirectoryInfo]::new($directory)
@@ -203,6 +219,7 @@ function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[s
                 @(Get-OwnedProcesses $directory).Count -ne 0) { throw 'Unwritable parent refusal did not preserve the original installation' }
             $state=Get-ItemProperty -LiteralPath $keyPath
             if ($state.Enabled -ne 1 -or $state.TimerEndUtc -ne $timerEnd -or $state.AutoUpdateCheck -ne 0) { throw 'Refused staging changed timer/settings' }
+            Assert-AutoStart $expectedCommand ([bool]$AutoStart)
             Write-Host 'PASS: signed update staging denied by directory permissions; original and candidate unchanged'
             return
         }
@@ -241,7 +258,7 @@ function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[s
             $rejected=Join-Path $stages[0].FullName 'rejected.exe'
             if (!(Test-Path $rejected) -or (Get-FileHash $rejected -Algorithm SHA256).Hash.ToLowerInvariant() -cne $nextHash) { throw 'Rejected image not retained' }
         }
-        if ((Test-Path $runPath) -and 'Everon' -in @((Get-Item $runPath).GetValueNames())) { throw 'Unexpected autostart' }
+        Assert-AutoStart $expectedCommand ([bool]$AutoStart)
         $exitHandle=[EveronUpdateFixtureNative]::OpenProcess(0x101000,$false,[uint32]$active[0].Id)
         if ($exitHandle -eq [IntPtr]::Zero) { throw 'Cannot open relaunched process for exit verification' }
         try {
@@ -253,8 +270,12 @@ function Test-Update([string]$name,[string]$old,[string]$next,[bool]$rollback,[s
             if ($exitCode -ne 0) { throw "Relaunched app exited with code $exitCode" }
             Write-Host "Verified native graceful exit: $exitCode"
         } finally { [void][EveronUpdateFixtureNative]::CloseHandle($exitHandle) }
-        Write-Host "PASS: $name; exact image, native startup, timer/settings and cleanup/recovery"
+        Assert-AutoStart $expectedCommand ([bool]$AutoStart)
+        Write-Host "PASS: $name; autostart=$([bool]$AutoStart); exact image, native startup, timer/settings and cleanup/recovery"
     } finally {
+        if ($ownsAutoStart -and (Test-Path -LiteralPath $runPath) -and 'Everon' -in @((Get-Item -LiteralPath $runPath).GetValueNames())) {
+            Remove-ItemProperty -LiteralPath $runPath -Name Everon
+        }
         if ($denyApplied) {
             $dacl=[IO.FileSystemAclExtensions]::GetAccessControl($info,$access)
             $dacl.RemoveAccessRuleSpecific($deny)
@@ -270,6 +291,9 @@ try {
     $acceptance.transactionSuccess='PASS'
     Test-Update 'transaction-rollback' (Join-Path $root 'transaction-old.exe') (Join-Path $root 'transaction-failed.exe') $true 'EveronTransactionFixtureWindow' 'Everon transaction fixture'
     $acceptance.transactionRollback='PASS'
+    Test-Update 'transaction-success' (Join-Path $root 'transaction-old.exe') (Join-Path $root 'transaction-new.exe') $false 'EveronTransactionFixtureWindow' 'Everon transaction fixture' -AutoStart
+    Test-Update 'transaction-rollback' (Join-Path $root 'transaction-old.exe') (Join-Path $root 'transaction-failed.exe') $true 'EveronTransactionFixtureWindow' 'Everon transaction fixture' -AutoStart
+    $acceptance.transactionAutostart='PASS'
     Test-Update 'unwritable-parent' (Join-Path $root 'transaction-old.exe') (Join-Path $root 'transaction-new.exe') $false 'EveronTransactionFixtureWindow' 'Everon transaction fixture' -ReadOnlyParent
     $acceptance.unwritableParent='PASS'
     Write-Host 'Independent native signed transaction fixture passed'
@@ -281,12 +305,16 @@ try {
     } elseif ($mode -eq 'ARM64_DOCUMENTED_LIMITATION') {
         Test-Update 'shim-success' (Join-Path $root 'shim-old.exe') (Join-Path $root 'shim-new.exe') $false
         Test-Update 'shim-rollback' (Join-Path $root 'shim-old.exe') (Join-Path $root 'shim-failed.exe') $true
+        Test-Update 'shim-success' (Join-Path $root 'shim-old.exe') (Join-Path $root 'shim-new.exe') $false -AutoStart
+        Test-Update 'shim-rollback' (Join-Path $root 'shim-old.exe') (Join-Path $root 'shim-failed.exe') $true -AutoStart
         $acceptance.fullInstallation='PASS_WITH_ARM64_SHELL_LIMITATION'
         $acceptance.fullRollback='PASS_WITH_ARM64_SHELL_LIMITATION'
         $acceptance.status='PASS_WITH_ARM64_SHELL_LIMITATION'
     } elseif ($mode -eq 'NATIVE') {
         Test-Update 'successful-installation' (Join-Path $root 'old.exe') (Join-Path $root 'new.exe') $false
         Test-Update 'startup-failure-rollback' (Join-Path $root 'old.exe') (Join-Path $root 'failed.exe') $true
+        Test-Update 'successful-installation' (Join-Path $root 'old.exe') (Join-Path $root 'new.exe') $false -AutoStart
+        Test-Update 'startup-failure-rollback' (Join-Path $root 'old.exe') (Join-Path $root 'failed.exe') $true -AutoStart
         $acceptance.fullInstallation='PASS'
         $acceptance.fullRollback='PASS'
         $acceptance.status='PASS_FULL_APPLICATION'
