@@ -51,6 +51,11 @@ fn recordPid() !void {
     var n:u32=0;
     if (WriteFile(file,&bytes,bytes.len,&n,null)==0 or n!=bytes.len) return error.FixtureWrite;
 }
+pub fn expectedAutoStart() !bool {
+    if (GetFileAttributesW(w("fixture-autostart-enabled"))!=0xffffffff) return true;
+    if (GetLastError()==2) return false;
+    return error.FixtureRead;
+}
 pub fn run(current:protocol.Version,settings:*cfg.Settings) !bool {
     if (GetFileAttributesW(w("fixture-request"))==0xffffffff) {
         if (GetLastError()==2) return false;
