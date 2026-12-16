@@ -53,6 +53,11 @@ fn read(comptime T: type, key: HKEY, name: [*:0]const u16, flags: u32) ?T {
     return value;
 }
 
+fn valuePresent(key: HKEY, name: [*:0]const u16) bool {
+    var size: u32 = 0;
+    return RegGetValueW(key, null, name, 0xffff, null, null, &size) != 2;
+}
+
 fn readBool(key: HKEY, name: [*:0]const u16, default: bool) bool {
     return if (read(u32, key, name, rrf_dword)) |value| value != 0 else default;
 }
@@ -116,7 +121,8 @@ pub const Settings = struct {
         self.allow_display_on_battery = readBool(key, w("AllowDisplayOnBattery"), self.allow_display_on_battery);
         self.notify_toggle = readBool(key, w("ShowToggleNotifications"), self.notify_toggle);
         self.auto_update = readBool(key, w("AutoUpdateCheck"), self.auto_update);
-        self.enabled = readBool(key, w("Enabled"), self.enabled);
+        const enabled = read(u32, key, w("Enabled"), rrf_dword);
+        if (enabled) |value| self.enabled = value != 0;
         var buffer: [65]u16 = undefined;
         if (readString(key, w("Language"), &buffer, null)) |value| self.language = loc.parse(value);
         if (readString(key, w("Hotkey"), &buffer, null)) |value| {
@@ -124,11 +130,29 @@ pub const Settings = struct {
             if (self.hotkey.enabled and !self.hotkey.valid()) self.hotkey = .{};
         }
 
-        if (read(u32, key, w("TimerMode"), rrf_dword)) |value| self.timer.mode = @fromBackingInt(@intCast(value));
-        if (read(u32, key, w("TimerDuration"), rrf_dword)) |value| self.timer.duration_minutes = value;
-        if (read(timers.SystemTime, key, w("TimerUntilTime"), rrf_binary)) |value| self.timer.until_time = value;
-        if (read(u64, key, w("TimerEndUtc"), rrf_qword)) |value| self.timer.end_utc = value;
-        if (!self.timer.valid()) self.timer = .{ .until_time = timers.localNow() };
+        const mode = read(u32, key, w("TimerMode"), rrf_dword);
+        const duration = read(u32, key, w("TimerDuration"), rrf_dword);
+        const until = read(timers.SystemTime, key, w("TimerUntilTime"), rrf_binary);
+        const end = read(u64, key, w("TimerEndUtc"), rrf_qword);
+        if (mode) |value| self.timer.mode = @fromBackingInt(value);
+        if (duration) |value| self.timer.duration_minutes = value;
+        if (until) |value| self.timer.until_time = value;
+        if (end) |value| self.timer.end_utc = value;
+
+        // Preserve pre-timer profiles, but never interpret a partial timer record as indefinite.
+        const missing_mode = mode == null and (valuePresent(key, w("TimerMode")) or
+            valuePresent(key, w("TimerDuration")) or valuePresent(key, w("TimerUntilTime")) or valuePresent(key, w("TimerEndUtc")));
+        const invalid_config = missing_mode or !self.timer.valid() or
+            (self.timer.mode == .duration and duration == null) or (self.timer.mode == .until_time and until == null);
+        const invalid_active = self.enabled and ((self.timer.mode != .indefinite and
+            (enabled == null or !timers.validDeadline(self.timer.end_utc))) or
+            (self.timer.mode == .indefinite and self.timer.end_utc != 0));
+        if (invalid_config or invalid_active) {
+            if (invalid_config) self.timer = .{ .until_time = timers.localNow() };
+            self.enabled = false;
+            self.timer.clearDeadline();
+            self.dirty = true;
+        }
         return self;
     }
 
@@ -368,6 +392,7 @@ test "settings round trip and corrupted data" {
     loaded = Settings.load(test_path.ptr);
     try std.testing.expectEqual(@as(u64, 0), loaded.timer.end_utc);
     try std.testing.expect(loaded.timer.expired());
+    try std.testing.expect(!loaded.enabled and loaded.dirty);
 
     {
         const key = create(test_path.ptr) orelse return error.RegistryCreateFailed;
@@ -382,6 +407,41 @@ test "settings round trip and corrupted data" {
     try std.testing.expectEqual(@as(u16, 0), loaded.virtual_key);
     try std.testing.expectEqual(timers.Mode.indefinite, loaded.timer.mode);
     try std.testing.expect(!loaded.hotkey.enabled);
+    try std.testing.expect(!loaded.enabled and loaded.dirty);
+    try std.testing.expect(!power.evaluate(loaded.enabled, true, false, true, .{}).prevent_sleep);
+
+    for ([_]timers.Mode{ .duration, .until_time }) |mode| {
+        settings.timer.mode = mode;
+        settings.timer.start();
+        settings.dirty = true;
+        try std.testing.expect(settings.save(test_path.ptr));
+        {
+            const key = create(test_path.ptr) orelse return error.RegistryCreateFailed;
+            defer _ = RegCloseKey(key);
+            const field = if (mode == .duration) w("TimerDuration") else w("TimerUntilTime");
+            try std.testing.expectEqual(@as(i32, 0), RegDeleteValueW(key, field));
+        }
+        loaded = Settings.load(test_path.ptr);
+        try std.testing.expect(!loaded.enabled and loaded.dirty);
+        try std.testing.expectEqual(@as(u64, 0), loaded.timer.end_utc);
+    }
+    settings.timer.mode = .duration;
+    settings.timer.start();
+    settings.dirty = true;
+    try std.testing.expect(settings.save(test_path.ptr));
+    {
+        const key = create(test_path.ptr) orelse return error.RegistryCreateFailed;
+        defer _ = RegCloseKey(key);
+        try std.testing.expectEqual(@as(i32, 0), RegDeleteValueW(key, w("TimerMode")));
+    }
+    loaded = Settings.load(test_path.ptr);
+    try std.testing.expect(!loaded.enabled and loaded.dirty);
+    settings.timer.mode = .indefinite;
+    settings.timer.clearDeadline();
+    settings.dirty = true;
+    try std.testing.expect(settings.save(test_path.ptr));
+    loaded = Settings.load(test_path.ptr);
+    try std.testing.expect(loaded.enabled and !loaded.dirty);
 }
 
 test "autostart path token parsing" {

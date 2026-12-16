@@ -163,10 +163,25 @@ pub const Timer = struct {
     }
 
     pub fn restoreDeadline(self: *Timer) void {
-        if (self.mode != .duration or self.monotonic_deadline_ms != 0) return;
-        const now = utcNow();
-        const ms = remainingUtc(self.end_utc, now);
-        if (ms != 0) self.monotonic_deadline_ms = tickNow() +| ms;
+        self.restoreDeadlineAt(utcNow(), tickNow());
+    }
+
+    fn restoreDeadlineAt(self: *Timer, now: u64, tick: u64) void {
+        if (self.mode != .duration or !self.valid() or self.monotonic_deadline_ms != 0) return;
+        const remaining = remainingUtc(self.end_utc, now);
+        const maximum = self.duration_minutes * 60_000;
+        const ms = @min(remaining, maximum);
+        if (remaining > maximum) self.end_utc = now +| (@as(u64, ms) * ticks_per_ms);
+        if (ms != 0) self.monotonic_deadline_ms = tick +| ms;
+    }
+
+    pub fn reconcileUtc(self: *Timer, now: u64, tick: u64) bool {
+        if (self.mode != .duration or self.monotonic_deadline_ms == 0) return false;
+        const remaining = self.monotonic_deadline_ms -| tick;
+        const end = if (remaining == 0) 0 else now +| (remaining *| ticks_per_ms);
+        if (end == self.end_utc) return false;
+        self.end_utc = end;
+        return true;
     }
 
     pub fn remainingMs(self: Timer) u32 {
@@ -272,4 +287,27 @@ test "invalid FILETIME deadlines expire without overflow or monotonic restoratio
     }
     try std.testing.expectEqual(@as(u32, 1), remainingUtc(10001, 10000));
     try std.testing.expectEqual(@as(u32, 0), remainingUtc(1, 2));
+}
+
+test "duration clock changes preserve monotonic remainder and cap restored duration" {
+    const initial: u64 = 10_000_000_000;
+    const tick: u64 = 100_000;
+    var timer: Timer = .{ .mode = .duration, .duration_minutes = 5, .end_utc = initial + 300_000 * ticks_per_ms, .monotonic_deadline_ms = tick + 300_000 };
+    for ([_]u64{ initial + 9_000_000_000, initial - 9_000_000_000 }) |changed| {
+        try std.testing.expect(timer.reconcileUtc(changed, tick + 60_000));
+        try std.testing.expectEqual(changed + 240_000 * ticks_per_ms, timer.end_utc);
+        var restarted = timer;
+        restarted.monotonic_deadline_ms = 0;
+        restarted.restoreDeadlineAt(changed, tick + 60_000);
+        try std.testing.expectEqual(timer.monotonic_deadline_ms, restarted.monotonic_deadline_ms);
+    }
+    var stale: Timer = .{ .mode = .duration, .duration_minutes = 5, .end_utc = initial + 900_000 * ticks_per_ms };
+    stale.restoreDeadlineAt(initial, tick);
+    try std.testing.expectEqual(tick + 300_000, stale.monotonic_deadline_ms);
+    try std.testing.expectEqual(initial + 300_000 * ticks_per_ms, stale.end_utc);
+    try std.testing.expect(timer.reconcileUtc(initial, tick + 300_000));
+    try std.testing.expectEqual(@as(u64, 0), timer.end_utc);
+    var until: Timer = .{ .mode = .until_time, .end_utc = initial };
+    try std.testing.expect(!until.reconcileUtc(initial + 1000, tick));
+    try std.testing.expectEqual(initial, until.end_utc);
 }
