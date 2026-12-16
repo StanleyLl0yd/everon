@@ -24,7 +24,7 @@ It's a small native app for Windows and macOS that lives in your system tray or 
 
 ## Get Everon
 
-**Starting with 3.3.3, Everon requires macOS 15 Sequoia or later.** The last release targeting older systems, [3.3.2](https://github.com/StanleyLl0yd/everon/releases/tag/v3.3.2), remains available for macOS 13 Ventura and 14 Sonoma. On those systems, do not install 3.3.3 or later; existing updaters may still offer an incompatible release. Disable daily update checks in Settings if you remain on an older OS. Older macOS releases no longer receive regular security updates from Apple.
+**Starting with 3.3.3, Everon requires macOS 15 Sequoia or later.** The last release targeting older systems, [3.3.2](https://github.com/StanleyLl0yd/everon/releases/tag/v3.3.2), remains available for macOS 13 Ventura and 14 Sonoma. On those systems, do not install 3.3.3 or later; existing updaters may still offer an incompatible release. Disable daily update checks in Settings if you remain on an older OS. Consult Apple's security release information for the current OS support status.
 
 **Version 3.3.3** — choose the build for your computer.
 
@@ -36,7 +36,7 @@ It's a small native app for Windows and macOS that lives in your system tray or 
 
 [All releases, release notes and SHA-256 checksums](https://github.com/StanleyLl0yd/everon/releases/latest)
 
-**Windows:** download the right EXE and run it. No installer or administrator privileges needed.
+**Windows:** download the right EXE and run it. No installer or administrator privileges needed. The EXEs are not Authenticode-signed. For first installation or manual replacement, see [verification of the publisher-signed release metadata](docs/BUILD.md#verify-publisher-signed-metadata).
 
 **macOS:** unzip the app and open it. Move Everon to Applications if you want it to launch at login. The package is ad-hoc signed, not notarized; macOS may ask you to approve it through its normal security controls.
 
@@ -52,13 +52,13 @@ It's a small native app for Windows and macOS that lives in your system tray or 
 
 On Windows, click the sun icon to open settings or right-click for quick actions. On macOS, use the sun in the menu bar. Choose your timer, decide whether to keep the display on, and enable Everon. You can turn it off at any time.
 
-Moving your portable Windows EXE? Re-enable autostart if you use it, so Windows knows where to find it.
+Moving your portable Windows EXE? Register its new path if you use autostart. A Windows Run entry is registration, not proof that Windows permits or performs startup; check Startup apps and verify at your next sign-in. On macOS, login items may require approval in System Settings.
 
 ## Updates
 
 **Windows 3.3.0 and 3.3.1:** if the update check fails, exit Everon and manually replace its EXE with the latest official build for your architecture at the same path. A Windows checkout line-ending issue prevented the affected builds from loading the embedded publisher key. The key itself and signature requirements are unchanged. Windows versions before 3.3.0 and macOS versions before 3.3.0 also need an initial manual upgrade. The fixed Windows updater and eligible macOS installations support signed updates. Use **Check for updates** in the tray or menu bar to review a newer stable version and its download size, or open the official release notes. Automatic checks are enabled by default and contact `api.github.com` over HTTPS once per 24 hours while Everon is open (including first launch or a missed check at startup/resume). Disable **Check for updates daily** in Settings to stop automatic checks; manual checks remain available. Checking a newer version also retrieves signed metadata from GitHub. Application binaries are downloaded and installed only on explicit user action.
 
-Everon verifies signed update metadata and the exact platform download before replacing the app. It preserves settings and an active timer and attempts to restore the previous version if startup fails. If the current location cannot be updated safely, download the new version manually. On macOS, use a writable, user-owned application location and follow normal Gatekeeper prompts.
+Everon verifies signed update metadata and the exact platform download before replacing the app. It is designed to preserve settings and an active timer and attempts to restore the previous version if startup fails. If launch or replacement status is uncertain, recovery may require manual action; retain recovery files and follow the [update instructions](docs/UPDATE.md). If the current location cannot be updated safely, download the new version manually. On macOS, use a writable, user-owned application location and follow normal Gatekeeper prompts.
 
 ## Quiet by design
 
