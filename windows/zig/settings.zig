@@ -81,6 +81,11 @@ fn writeBool(key: HKEY, name: [*:0]const u16, value: bool) bool {
     return write(key, name, reg_dword, @as(u32, @intFromBool(value)));
 }
 
+fn writeProfileValue(key: HKEY, name: [*:0]const u16, comptime kind: u32, value: anytype) bool {
+    if (kind == reg_string) return writeString(key, name, value);
+    return write(key, name, kind, value);
+}
+
 fn writeString(key: HKEY, name: [*:0]const u16, value: [:0]const u16) bool {
     return RegSetKeyValueW(key, null, name, reg_string, value.ptr, @intCast((value.len + 1) * 2)) == 0;
 }
@@ -161,24 +166,29 @@ pub const Settings = struct {
         const key = create(key_path) orelse return false;
         defer _ = RegCloseKey(key);
 
-        // Attempt every field even if one write fails, to avoid leaving unrelated fields unsaved.
+        return self.saveProfile(key, writeProfileValue);
+    }
+
+    fn saveProfile(self: *Settings, key: HKEY, comptime put: anytype) bool {
+        // Disable on disk before changing a linked profile; never commit Enabled until every field succeeds.
+        if (!put(key, w("Enabled"), reg_dword, @as(u32, 0))) return false;
         var ok = true;
-        ok = write(key, w("PeriodSec"), reg_dword, self.period_sec) and ok;
-        ok = write(key, w("VkKey"), reg_dword, @as(u32, self.virtual_key)) and ok;
-        ok = writeBool(key, w("KeepDisplayOn"), self.keep_display) and ok;
-        ok = writeBool(key, w("RespectBatterySaver"), self.respect_battery_saver) and ok;
-        ok = writeBool(key, w("AllowDisplayOnBattery"), self.allow_display_on_battery) and ok;
-        ok = writeBool(key, w("ShowToggleNotifications"), self.notify_toggle) and ok;
-        ok = writeBool(key, w("AutoUpdateCheck"), self.auto_update) and ok;
-        ok = writeBool(key, w("Enabled"), self.enabled) and ok;
-        ok = writeString(key, w("Language"), loc.code(self.language)) and ok;
+        ok = put(key, w("PeriodSec"), reg_dword, self.period_sec) and ok;
+        ok = put(key, w("VkKey"), reg_dword, @as(u32, self.virtual_key)) and ok;
+        ok = put(key, w("KeepDisplayOn"), reg_dword, @as(u32, @intFromBool(self.keep_display))) and ok;
+        ok = put(key, w("RespectBatterySaver"), reg_dword, @as(u32, @intFromBool(self.respect_battery_saver))) and ok;
+        ok = put(key, w("AllowDisplayOnBattery"), reg_dword, @as(u32, @intFromBool(self.allow_display_on_battery))) and ok;
+        ok = put(key, w("ShowToggleNotifications"), reg_dword, @as(u32, @intFromBool(self.notify_toggle))) and ok;
+        ok = put(key, w("AutoUpdateCheck"), reg_dword, @as(u32, @intFromBool(self.auto_update))) and ok;
+        ok = put(key, w("Language"), reg_string, loc.code(self.language)) and ok;
         var hotkey_buffer: [64]u16 = undefined;
-        ok = writeString(key, w("Hotkey"), self.hotkey.formatRegistry(&hotkey_buffer)) and ok;
-        ok = write(key, w("TimerMode"), reg_dword, @backingInt(self.timer.mode)) and ok;
-        ok = write(key, w("TimerDuration"), reg_dword, self.timer.duration_minutes) and ok;
-        ok = write(key, w("TimerUntilTime"), reg_binary, self.timer.until_time) and ok;
+        ok = put(key, w("Hotkey"), reg_string, self.hotkey.formatRegistry(&hotkey_buffer)) and ok;
+        ok = put(key, w("TimerMode"), reg_dword, @backingInt(self.timer.mode)) and ok;
+        ok = put(key, w("TimerDuration"), reg_dword, self.timer.duration_minutes) and ok;
+        ok = put(key, w("TimerUntilTime"), reg_binary, self.timer.until_time) and ok;
         const end: u64 = if (self.enabled and self.timer.mode != .indefinite) self.timer.end_utc else 0;
-        ok = write(key, w("TimerEndUtc"), reg_qword, end) and ok;
+        ok = put(key, w("TimerEndUtc"), reg_qword, end) and ok;
+        if (ok and self.enabled) ok = put(key, w("Enabled"), reg_dword, @as(u32, 1));
         if (ok) self.dirty = false;
         return ok;
     }
@@ -272,6 +282,25 @@ fn executableToken(command: []const u16) []const u16 {
     return command;
 }
 
+fn comparableAutoStartPath(raw: []const u16) []const u16 {
+    const prefix = w("\\\\?\\");
+    const plain = if (std.mem.startsWith(u16, raw, prefix)) raw[prefix.len..] else raw;
+    if (plain.len < 4 or !((plain[0] >= 'A' and plain[0] <= 'Z') or (plain[0] >= 'a' and plain[0] <= 'z')) or plain[1] != ':' or plain[2] != '\\') return raw;
+    var pieces = std.mem.splitScalar(u16, plain[3..], '\\');
+    while (pieces.next()) |piece| {
+        if (piece.len == 0 or std.mem.eql(u16, piece, w(".")) or std.mem.eql(u16, piece, w("..")) or
+            std.mem.indexOfScalar(u16, piece, ':') != null or std.mem.indexOfScalar(u16, piece, '/') != null or piece[piece.len - 1] == '.' or piece[piece.len - 1] == ' ')
+            return raw;
+    }
+    return plain;
+}
+
+fn sameAutoStartPath(a: []const u16, b: []const u16) bool {
+    const left = comparableAutoStartPath(a);
+    const right = comparableAutoStartPath(b);
+    return CompareStringOrdinal(left.ptr, @intCast(left.len), right.ptr, @intCast(right.len), 1) == 2;
+}
+
 pub fn autoStartEnabled() bool {
     const key = open(run_path) orelse return false;
     defer _ = RegCloseKey(key);
@@ -303,7 +332,7 @@ pub fn autoStartEnabled() bool {
     var exe_storage: WideBuffer = .{};
     defer exe_storage.deinit();
     const executable = executablePath(&exe_storage) orelse return false;
-    return CompareStringOrdinal(token.ptr, @intCast(token.len), executable.ptr, @intCast(executable.len), 1) == 2;
+    return sameAutoStartPath(token, executable);
 }
 
 pub fn setAutoStart(enable: bool) bool {
@@ -448,4 +477,64 @@ test "autostart path token parsing" {
     try std.testing.expect(std.mem.eql(u16, executableToken(w("\"C:\\Some Folder\\Everon.exe\" /argument")), w("C:\\Some Folder\\Everon.exe")));
     try std.testing.expect(std.mem.eql(u16, executableToken(w("C:\\Everon.exe /argument")), w("C:\\Everon.exe")));
     try std.testing.expectEqual(@as(usize, 0), executableToken(w("\"C:\\Everon.exe")).len);
+}
+
+test "autostart recognizes the same ordinary and extended local executable path" {
+    try std.testing.expect(sameAutoStartPath(w("C:\\Some Folder\\Everon.exe"), w("\\\\?\\c:\\Some Folder\\Everon.exe")));
+    try std.testing.expect(sameAutoStartPath(w("\\\\?\\C:\\Everon.exe"), w("c:\\Everon.exe")));
+    try std.testing.expect(!sameAutoStartPath(w("C:\\Everon.exe"), w("\\\\?\\C:\\Other\\Everon.exe")));
+    try std.testing.expect(!sameAutoStartPath(w("C:\\Everon.exe"), w("\\\\?\\C:\\.\\Everon.exe")));
+    try std.testing.expect(!sameAutoStartPath(w("C:\\Everon.exe"), w("\\\\?\\C:\\Everon.exe.")));
+}
+
+test "each profile write failure leaves the old record or disabled state" {
+    const Injector = struct {
+        var calls: usize = 0;
+        var fail_at: usize = 0;
+        fn put(key: HKEY, name: [*:0]const u16, comptime kind: u32, value: anytype) bool {
+            calls += 1;
+            if (calls == fail_at) return false;
+            return writeProfileValue(key, name, kind, value);
+        }
+    };
+    var ascii: [96]u8 = undefined;
+    const key_name = try std.fmt.bufPrint(&ascii, "Software\\Everon\\Tests\\WriteFault-{d}", .{GetCurrentProcessId()});
+    var wide: [96]u16 = undefined;
+    for (key_name, 0..) |c, i| wide[i] = c;
+    wide[key_name.len] = 0;
+    const test_path = wide[0..key_name.len :0];
+    _ = RegDeleteTreeW(hkcu, test_path.ptr);
+    defer _ = RegDeleteTreeW(hkcu, test_path.ptr);
+    var original = Settings.defaults();
+    original.timer.mode = .duration;
+    original.timer.start();
+    try std.testing.expect(original.save(test_path.ptr));
+    var next = original;
+    next.timer.duration_minutes = 15;
+    next.timer.start();
+    next.dirty = true;
+    const key = create(test_path.ptr) orelse return error.RegistryCreateFailed;
+    defer _ = RegCloseKey(key);
+    Injector.calls = 0;
+    Injector.fail_at = 0;
+    try std.testing.expect(next.saveProfile(key, Injector.put));
+    const count = Injector.calls;
+    try std.testing.expect(count > 2);
+    for (1..count + 1) |failure| {
+        original.dirty = true;
+        try std.testing.expect(original.save(test_path.ptr));
+        next.dirty = true;
+        Injector.calls = 0;
+        Injector.fail_at = failure;
+        try std.testing.expect(!next.saveProfile(key, Injector.put));
+        try std.testing.expect(next.dirty);
+        const loaded = Settings.load(test_path.ptr);
+        if (failure == 1) {
+            try std.testing.expect(loaded.enabled);
+            try std.testing.expectEqual(original.timer.end_utc, loaded.timer.end_utc);
+        } else try std.testing.expect(!loaded.enabled);
+    }
+    Injector.fail_at = 0;
+    try std.testing.expect(next.saveProfile(key, Injector.put));
+    try std.testing.expect(Settings.load(test_path.ptr).enabled);
 }

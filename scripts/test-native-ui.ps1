@@ -742,10 +742,14 @@ function Test-OwnedTrayMenu($process, [IntPtr]$window, $checks) {
         }
         Wait-Responsive $process $window
         Wait-OwnedTray $process $window
+        $deadlineAfterCallback = Get-ItemPropertyValue $key -Name TimerEndUtc
+        # A synthetic WM_TIMECHANGE has no wall-clock jump, but the UTC and monotonic samples have different resolution.
+        $deadlineChanged = if ($event.name -eq 'timeChangeCallback') {
+            [Math]::Abs($deadlineAfterCallback - $deadlineBeforeCallbacks) -gt [TimeSpan]::TicksPerSecond
+        } else { $deadlineAfterCallback -ne $deadlineBeforeCallbacks }
         if ((Get-ItemPropertyValue $key -Name Enabled) -ne 1 -or
             (Get-ItemPropertyValue $key -Name TimerMode) -ne 1 -or
-            (Get-ItemPropertyValue $key -Name TimerDuration) -ne 120 -or
-            (Get-ItemPropertyValue $key -Name TimerEndUtc) -ne $deadlineBeforeCallbacks) {
+            (Get-ItemPropertyValue $key -Name TimerDuration) -ne 120 -or $deadlineChanged) {
             throw "Lifecycle callback changed tray or timer state: $($event.name)"
         }
         $checks[$event.name] = 'PASS'
