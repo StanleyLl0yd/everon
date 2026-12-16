@@ -383,6 +383,8 @@ const App = struct {
         const answer = a.MessageBoxW(self.hwnd, l.get(lang, .UpdateInstallConfirm).ptr, w("Everon"), a.MB_DEFBUTTON2 | a.MB_ICONQUESTION | a.MB_YESNO);
         if (answer != a.IDYES or self.closing or self.exit_pending) return;
         // Persist the live state before handing off, without resetting its timer.
+        if (self.expire()) self.refresh();
+        self.reconcileDuration();
         if (!self.settings.save(cfg.path)) {
             self.updateFallback(verified.version);
             return;
@@ -409,6 +411,10 @@ const App = struct {
     }
     fn notify(self: *App, id: l.StringID) void {
         self.tray.notify(self.settings.language, l.get(self.settings.language, id), false);
+    }
+    fn reconcileDuration(self: *App) void {
+        if (self.settings.enabled and self.settings.timer.reconcileUtc(tm.utcNow(), tm.tickNow()))
+            self.settings.dirty = true;
     }
     fn save(self: *App) void {
         if (!self.settings.save(cfg.path)) self.warn(.ErrorSaveSettings);
@@ -558,11 +564,14 @@ const App = struct {
         }
         staged.markChanges(previous);
         if (!staged.save(cfg.path)) {
-            if (autostart_changed) _ = cfg.setAutoStart(previous.auto_start);
+            const restored_autostart = !autostart_changed or cfg.setAutoStart(previous.auto_start);
             var rollback = previous;
             rollback.dirty = true;
-            _ = rollback.save(cfg.path);
-            self.warn(.ErrorSaveSettings);
+            const restored_settings = rollback.save(cfg.path);
+            if (!restored_autostart or !restored_settings) {
+                self.settings.dirty = true;
+                self.warn(.ErrorSettingsRollback);
+            } else self.warn(.ErrorSaveSettings);
             return;
         }
         self.settings = staged;
@@ -707,6 +716,8 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
         },
         a.WM_TIMECHANGE => {
             app.apply(false);
+            app.reconcileDuration();
+            app.save();
             app.updateClockChanged();
             return 0;
         },
@@ -766,12 +777,19 @@ pub fn main() u8 {
         app.warn(.ErrorTrayIcon);
         return 1;
     }
-    if (app.settings.enabled) app.settings.timer.restoreDeadline();
+    const repaired_profile = app.settings.dirty;
+    if (app.settings.enabled) {
+        const previous_end = app.settings.timer.end_utc;
+        app.settings.timer.restoreDeadline();
+        if (app.settings.timer.end_utc != previous_end) app.settings.dirty = true;
+    }
     app.ac = RegisterPowerSettingNotification(app.hwnd, &source_guid, a.DEVICE_NOTIFY_WINDOW_HANDLE);
     app.saver = RegisterPowerSettingNotification(app.hwnd, &saver_guid, a.DEVICE_NOTIFY_WINDOW_HANDLE);
     app.ready = true;
     app.registerHotkey();
     app.apply(true);
+    if (app.settings.dirty) app.save();
+    if (repaired_profile) app.warn(.ErrorTimerState);
     app.restoreUpdates();
     if (startup == .ready and !install.acknowledgeReady(startup.ready, current)) return 1;
     var message: Msg = undefined;

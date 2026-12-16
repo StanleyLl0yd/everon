@@ -80,6 +80,7 @@ pub const StringID = enum {
     UpdatePreparing,
     UpdateInstallConfirm,
     UpdateInstallFailed,
+    ErrorSettingsRollback,
 };
 const names = [_][:0]const u16{ w("English"), w("Русский"), w("Français"), w("Deutsch"), w("Italiano"), w("Español") };
 const codes = [_][:0]const u16{ w("en"), w("ru"), w("fr"), w("de"), w("it"), w("es") };
@@ -162,6 +163,7 @@ const strings = blk: {
         .{ w("Preparing installation…"), w("Подготовка установки…"), w("Préparation de l’installation…"), w("Installation wird vorbereitet…"), w("Preparazione dell’installazione…"), w("Preparando la instalación…") },
         .{ w("The update is verified. Install it and restart Everon now?"), w("Обновление проверено. Установить его и перезапустить Everon?"), w("La mise à jour est vérifiée. L’installer et redémarrer Everon ?"), w("Das Update wurde geprüft. Jetzt installieren und Everon neu starten?"), w("Aggiornamento verificato. Installarlo e riavviare Everon?"), w("Actualización verificada. ¿Instalarla y reiniciar Everon?") },
         .{ w("The update could not be installed safely. Open the official release page for manual installation?"), w("Не удалось безопасно установить обновление. Открыть страницу релиза для ручной установки?"), w("Impossible d’installer la mise à jour en toute sécurité. Ouvrir la page officielle pour l’installer manuellement ?"), w("Das Update konnte nicht sicher installiert werden. Offizielle Release-Seite zur manuellen Installation öffnen?"), w("Impossibile installare l’aggiornamento in sicurezza. Aprire la pagina ufficiale per l’installazione manuale?"), w("No se pudo instalar la actualización de forma segura. ¿Abrir la página oficial para instalarla manualmente?") },
+        .{ w("Settings could not be fully restored. Check the settings and autostart before restarting Everon."), w("Не удалось полностью восстановить настройки. Проверьте настройки и автозапуск перед перезапуском Everon."), w("Impossible de restaurer tous les paramètres. Vérifiez les paramètres et le démarrage automatique avant de redémarrer Everon."), w("Die Einstellungen konnten nicht vollständig wiederhergestellt werden. Prüfen Sie Einstellungen und Autostart vor dem Neustart von Everon."), w("Impossibile ripristinare tutte le impostazioni. Verificare le impostazioni e l'avvio automatico prima di riavviare Everon."), w("No se pudieron restaurar todos los ajustes. Compruebe los ajustes y el inicio automático antes de reiniciar Everon.") },
     };
 };
 

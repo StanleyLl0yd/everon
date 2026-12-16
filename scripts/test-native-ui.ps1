@@ -535,12 +535,12 @@ function Wait-PersistedExpiry($process) {
 function Test-TimerLifecycle([string]$exe) {
     $result = @()
     # Seed only the disposable profile; never change the system clock or send keys.
-    foreach ($scenario in @('expired-duration','expired-until','expiry-in-settings','restart-disabled','corrupt-duration','corrupt-until')) {
+    foreach ($scenario in @('expired-duration','expired-until','expiry-in-settings','restart-disabled','corrupt-duration','corrupt-until','unknown-mode','missing-mode','missing-duration','invalid-duration','missing-until','invalid-until')) {
         if ([EveronRuntimeProbe]::FindWindowW('EveronMainWindow','Everon') -ne [IntPtr]::Zero) {
             throw 'Unexpected existing main window before timer lifecycle test'
         }
         if ($scenario -ne 'restart-disabled') {
-            $timerMode = if ($scenario -in @('expired-until','corrupt-until')) { 2 } else { 1 }
+            $timerMode = if ($scenario -in @('expired-until','corrupt-until','missing-until','invalid-until')) { 2 } else { 1 }
             $deadline = if ($scenario -eq 'expiry-in-settings') {
                 [DateTime]::UtcNow.AddSeconds(15).ToFileTimeUtc()
             } else {
@@ -553,6 +553,18 @@ function Test-TimerLifecycle([string]$exe) {
             New-ItemProperty $key -Name Enabled -Value 1 -PropertyType DWord -Force | Out-Null
             New-ItemProperty $key -Name TimerMode -Value $timerMode -PropertyType DWord -Force | Out-Null
             New-ItemProperty $key -Name TimerDuration -Value 5 -PropertyType DWord -Force | Out-Null
+            New-ItemProperty $key -Name TimerUntilTime -Value ([byte[]]::new(16)) -PropertyType Binary -Force | Out-Null
+            if ($scenario -eq 'unknown-mode') { Set-ItemProperty $key -Name TimerMode -Value 99 }
+            if ($scenario -eq 'missing-mode') { Remove-ItemProperty $key -Name TimerMode }
+            if ($scenario -eq 'missing-duration') { Remove-ItemProperty $key -Name TimerDuration }
+            if ($scenario -eq 'invalid-duration') { Set-ItemProperty $key -Name TimerDuration -Value 4 }
+            if ($scenario -eq 'missing-until') { Remove-ItemProperty $key -Name TimerUntilTime }
+            if ($scenario -eq 'invalid-until') {
+                $invalidTime=[byte[]]::new(16)
+                $invalidTime[8]=24
+                Set-ItemProperty $key -Name TimerUntilTime -Value $invalidTime
+            }
+            if ($scenario -match '^(unknown|missing|invalid)-') { $deadline=[DateTime]::UtcNow.AddMinutes(4).ToFileTimeUtc() }
             if ($scenario -like 'corrupt-*') {
                 $registry = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Everon',$true)
                 if ($null -eq $registry) { throw 'Disposable Everon registry key unavailable' }
@@ -730,10 +742,14 @@ function Test-OwnedTrayMenu($process, [IntPtr]$window, $checks) {
         }
         Wait-Responsive $process $window
         Wait-OwnedTray $process $window
+        $deadlineAfterCallback = Get-ItemPropertyValue $key -Name TimerEndUtc
+        # A synthetic WM_TIMECHANGE has no wall-clock jump, but the UTC and monotonic samples have different resolution.
+        $deadlineChanged = if ($event.name -eq 'timeChangeCallback') {
+            [Math]::Abs($deadlineAfterCallback - $deadlineBeforeCallbacks) -gt [TimeSpan]::TicksPerSecond
+        } else { $deadlineAfterCallback -ne $deadlineBeforeCallbacks }
         if ((Get-ItemPropertyValue $key -Name Enabled) -ne 1 -or
             (Get-ItemPropertyValue $key -Name TimerMode) -ne 1 -or
-            (Get-ItemPropertyValue $key -Name TimerDuration) -ne 120 -or
-            (Get-ItemPropertyValue $key -Name TimerEndUtc) -ne $deadlineBeforeCallbacks) {
+            (Get-ItemPropertyValue $key -Name TimerDuration) -ne 120 -or $deadlineChanged) {
             throw "Lifecycle callback changed tray or timer state: $($event.name)"
         }
         $checks[$event.name] = 'PASS'
@@ -1070,7 +1086,7 @@ fn testMenuSelection(menu_handle: H, selected: u32) i32 {
         $process.Dispose()
     }
     $timerRows = @(Test-TimerLifecycle $exe)
-    if ($timerRows.Count -ne 6 -or @($timerRows | Where-Object status -ne 'PASS').Count -ne 0) {
+    if ($timerRows.Count -ne 12 -or @($timerRows | Where-Object status -ne 'PASS').Count -ne 0) {
         throw 'Native timer lifecycle failed'
     }
     $portableDir = Join-Path $env:RUNNER_TEMP ("Everon-portable-" + [Guid]::NewGuid().ToString("N"))
