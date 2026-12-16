@@ -1082,7 +1082,7 @@ fn testMenuSelection(menu_handle: H, selected: u32) i32 {
         $process.Dispose()
     }
     $timerRows = @(Test-TimerLifecycle $exe)
-    if ($timerRows.Count -ne 6 -or @($timerRows | Where-Object status -ne 'PASS').Count -ne 0) {
+    if ($timerRows.Count -ne 12 -or @($timerRows | Where-Object status -ne 'PASS').Count -ne 0) {
         throw 'Native timer lifecycle failed'
     }
     $portableDir = Join-Path $env:RUNNER_TEMP ("Everon-portable-" + [Guid]::NewGuid().ToString("N"))
