@@ -521,6 +521,7 @@ The final goal is a codebase containing only the complexity required to implemen
 - Never terminate an otherwise productive development session solely because CI is running.
 - Continue independent high-value implementation, testing, review, or remediation while awaiting CI results.
 - Enable protected auto-merge for eligible, reviewed, and authorized pull requests. Before enabling it, verify the exact candidate's independent approvals and all applicable checks not enforced by branch rules (including SonarCloud when configured). Review the exact diff and re-evaluate on head changes; a green required-context subset is not a substitute for the complete acceptance policy.
+- Once a release-request or signing-dry-run PR is integrated, keep subsequent main merges and auto-merge queues paused until the exact qualified SHA dispatch is confirmed; do not advance main during an active release. If main has advanced and dispatch refused the stale SHA, qualify the current exact main with all required checks, verify its unchanged authorized request and version and absence of an existing release or active dispatch, then use the existing exact-SHA manual dispatch fallback. Never disable the SHA check or create a new tag solely to recover dispatch.
 - Use event-driven workflows for deterministic downstream integration and release steps where appropriate.
 - When no independent work remains, use bounded, resource-efficient waiting where supported by the execution environment.
 - Resume from existing workflow results without restarting completed work.

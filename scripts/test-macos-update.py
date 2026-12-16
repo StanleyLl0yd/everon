@@ -155,8 +155,9 @@ def package(app, output_path):
     packager.package(app, output_path)
 
 
-def run_case(root, old_app, candidate_zip, tag, modulus, key, signer, rollback, quit_tool):
-    install = root / ("rollback тест" if rollback else "success тест")
+def run_case(root, old_app, candidate_zip, tag, modulus, key, signer, rollback, quit_tool,
+             case="success", uncertain=False):
+    install = root / (case + " тест")
     install.mkdir(mode=0o700)
     original = install / "Renamed Everon.app"
     shutil.copytree(old_app, original)
@@ -189,7 +190,7 @@ def run_case(root, old_app, candidate_zip, tag, modulus, key, signer, rollback, 
                 stage = list(install.glob(".everon-update-*"))
                 if (process.poll() is not None and len(active) == 1 and active[0] != process.pid
                         and binary.exists() and sha(binary) == expected
-                        and (bool(stage) == rollback)):
+                        and (bool(stage) == (rollback or uncertain))):
                     assertions = output("pmset", "-g", "assertions")
                     if re.search(rf"pid\s+{active[0]}\(Everon\):.*PreventUserIdleSystemSleep", assertions):
                         break
@@ -201,19 +202,20 @@ def run_case(root, old_app, candidate_zip, tag, modulus, key, signer, rollback, 
             assert output("defaults", "read", DOMAIN, "Enabled") == "1"
             assert output("defaults", "read", DOMAIN, "TimerEnd") == timer_end
             assert output("defaults", "read", DOMAIN, "AutoUpdateCheck") == "0"
-            if rollback:
-                # Failed candidate remains in the private recovery stage.
+            if rollback or uncertain:
                 assert len(stage) == 1
-                rejected = stage[0] / "install/Everon.app/Contents/MacOS/Everon"
-                assert rejected.is_file() and sha(rejected) == candidate_hash
+                retained = stage[0] / "install/Everon.app/Contents/MacOS/Everon"
+                assert retained.is_file() and sha(retained) == (old_hash if uncertain else candidate_hash)
+                note = stage[0] / "Recovery.txt"
+                assert note.is_file() and note.stat().st_mode & 0o777 == 0o600
+                assert "https://github.com/StanleyLl0yd/everon/releases" in note.read_text()
             run(quit_tool, active[0])
             deadline = time.monotonic() + 10
             while owned_pids(install) and time.monotonic() < deadline:
                 time.sleep(0.1)
             assert not owned_pids(install), "Relaunched app did not quit normally"
             assert not re.search(rf"pid\s+{active[0]}\(Everon\):", output("pmset", "-g", "assertions"))
-            print("PASS:", "real signed update rollback and preserved timer" if rollback else
-                  "real signed app replacement, readiness, cleanup and preserved timer")
+            print("PASS:", case, "exact image, native startup, timer and recovery state")
         finally:
             stop_fixture(install)
             process.wait(timeout=10)
@@ -266,12 +268,32 @@ def main():
         failed = build_app(source, root / "failure-build")
         failed_zip = root / "failure.zip"
         package(failed, failed_zip)
+        # Candidate starts normally but deliberately never emits the readiness marker.
+        delegate.write_text(original_delegate.replace(ANCHOR, "    /* fixture: omit readiness acknowledgement */"))
+        no_ready = build_app(source, root / "no-ready-build")
+        no_ready_zip = root / "no-ready.zip"
+        package(no_ready, no_ready_zip)
+        # The old helper receives a launch that actually starts, but its completion is withheld.
+        # This simulates an ambiguous NSWorkspace completion, not a real API failure.
+        version_file.write_text(original_version)
+        delegate.write_text(original_delegate.replace(ANCHOR, ANCHOR + OLD_HOOK))
+        helper = source / "macos/src/UpdateInstall.m"
+        original_helper = helper.read_text()
+        marker = "        dispatch_async(dispatch_get_main_queue(), ^{ launched = app; done = YES; });"
+        assert original_helper.count(marker) == 1
+        helper.write_text(original_helper.replace(marker,
+            "        if (arguments.count == 0) " + marker.strip()))
+        uncertain_old = build_app(source, root / "uncertain-old-build")
+        helper.write_text(original_helper)
         quit_tool = root / "quit"
         run("clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-framework", "AppKit",
             REPO / "macos/tests/QuitApplication.m", "-o", quit_tool)
         try:
             run_case(root, old_app, candidate_zip, tag, modulus, key, signer, False, quit_tool)
-            run_case(root, old_app, failed_zip, tag, modulus, key, signer, True, quit_tool)
+            run_case(root, old_app, failed_zip, tag, modulus, key, signer, True, quit_tool, "startup-failure")
+            run_case(root, old_app, no_ready_zip, tag, modulus, key, signer, True, quit_tool, "no-ready")
+            run_case(root, uncertain_old, candidate_zip, tag, modulus, key, signer, False, quit_tool,
+                     "missing-completion", uncertain=True)
         finally:
             stop_fixture(root)
             clear_state()

@@ -1055,7 +1055,7 @@ fn testMenuSelection(menu_handle: H, selected: u32) i32 {
             [IO.File]::WriteAllText($traySource,$original)
             $mainSource = Join-Path $testRoot 'zig/main.zig'
             $main = [IO.File]::ReadAllText($mainSource)
-            $anchor = 'const selected = app.tray.menu(app.settings, app.paused, app.power.display, owner);'
+            $anchor = 'const selected = app.tray.menu(app.settings, app.paused, app.power.display, app.power_failed, owner);'
             if ($main.Split($anchor,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected menu command boundary' }
             $main = $main.Replace($anchor,'tr.test_selection = @truncate(wp); ' + $anchor)
             [IO.File]::WriteAllText($mainSource,$main)

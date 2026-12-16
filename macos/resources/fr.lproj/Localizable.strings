@@ -56,6 +56,7 @@
 "update_install_confirm" = "La mise à jour est vérifiée. L’installer et redémarrer Everon ?";
 "update_install_failed" = "Impossible d’installer la mise à jour en toute sécurité. Ouvrir la page officielle pour l’installer manuellement ?";
 "update_install_restart" = "Installer et redémarrer";
+"update_recovery_instructions" = "La mise à jour a été interrompue ou ne s'est pas terminée correctement. Conservez ce dossier privé de récupération. L'application installée et install/Everon.app peuvent contenir des versions différentes ; ne présumez pas laquelle est l'originale. Quittez toutes les instances d'Everon avant tout remplacement manuel. Utilisez une version officielle vérifiée et compatible avec votre macOS. Ne supprimez pas la quarantaine et ne contournez pas Gatekeeper. Consultez la page officielle et la documentation de mise à jour.";
 "settings_login_pending" = "Élément de connexion inscrit ; autorisation requise";
 "settings_login_unavailable" = "Élément de connexion indisponible";
 "settings_open_login_items" = "Ouvrir les éléments de connexion";
