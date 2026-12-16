@@ -56,3 +56,6 @@
 "update_install_confirm" = "Actualización verificada. ¿Instalarla y reiniciar Everon?";
 "update_install_failed" = "No se pudo instalar la actualización de forma segura. ¿Abrir la página oficial para instalarla manualmente?";
 "update_install_restart" = "Instalar y reiniciar";
+"settings_login_pending" = "Ítem de inicio registrado; requiere autorización";
+"settings_login_unavailable" = "Ítem de inicio no disponible";
+"settings_open_login_items" = "Abrir ítems de inicio";

@@ -444,7 +444,7 @@ const App = struct {
         }
     }
     fn refresh(self: *App) void {
-        self.tray.refresh(self.settings, self.paused, self.power.display);
+        self.tray.refresh(self.settings, self.paused, self.power.display, self.power_failed);
     }
     fn registerHotkey(self: *App) void {
         if (self.hotkey_registered) _ = UnregisterHotKey(self.hwnd, 1);
@@ -480,7 +480,7 @@ const App = struct {
     fn armKey(self: *App) void {
         self.cancel(key_timer);
         self.key_due = 0;
-        if (self.settings.enabled and !self.paused and self.settings.virtual_key != 0) {
+        if (self.power.keyAllowed(self.settings.enabled, self.paused, self.power_failed, self.settings.virtual_key)) {
             const ms = self.settings.period_sec * 1000;
             const due = tm.tickNow() + ms;
             if (self.set(key_timer, ms)) self.key_due = due else self.keyFailure();
@@ -499,8 +499,9 @@ const App = struct {
             }
         }
         const was_paused = self.paused;
+        const was_failed = self.power_failed;
         self.powerUpdate();
-        if (reset_key or was_paused != self.paused or !self.settings.enabled) self.armKey();
+        if (reset_key or was_paused != self.paused or was_failed != self.power_failed or !self.settings.enabled) self.armKey();
         if (self.settings.enabled and (self.settings.timer.mode != .indefinite or self.ac == null or self.saver == null or self.power_failed))
             _ = self.set(refresh_timer, 30000);
         self.refresh();
@@ -546,7 +547,7 @@ const App = struct {
             dialogs.activate();
             return;
         }
-        self.settings.auto_start = cfg.autoStartEnabled();
+        self.settings.refreshAutoStart();
         const original = self.settings;
         var staged = original;
         self.modal = true;
@@ -557,23 +558,25 @@ const App = struct {
         staged.enabled = self.settings.enabled;
         if (!changed_timer) staged.timer = self.settings.timer else if (staged.enabled) staged.timer.start() else staged.timer.clearDeadline();
         const previous = self.settings;
-        const autostart_changed = staged.auto_start != previous.auto_start;
-        if (autostart_changed and !cfg.setAutoStart(staged.auto_start)) {
-            self.warn(.ErrorAutoStart);
+        const autostart_changed = staged.auto_start != original.auto_start;
+        if (autostart_changed and cfg.autoStartStatus() != original.auto_start_status) {
+            self.warn(.ErrorAutoStartChanged);
             return;
         }
+        // Do not replace an existing Run value until the ordinary profile is saved.
         staged.markChanges(previous);
-        if (!staged.save(cfg.path)) {
-            const restored_autostart = !autostart_changed or cfg.setAutoStart(previous.auto_start);
+        const saved = staged.save(cfg.path);
+        const auto_result: cfg.AutoStartWrite = if (saved and autostart_changed) cfg.setAutoStart(staged.auto_start) else .ok;
+        if (!saved or auto_result != .ok) {
             var rollback = previous;
             rollback.dirty = true;
-            const restored_settings = rollback.save(cfg.path);
-            if (!restored_autostart or !restored_settings) {
+            if (!rollback.save(cfg.path)) {
                 self.settings.dirty = true;
                 self.warn(.ErrorSettingsRollback);
-            } else self.warn(.ErrorSaveSettings);
+            } else self.warn(if (!saved) .ErrorSaveSettings else if (auto_result == .path_too_long) .ErrorAutoStartLength else .ErrorAutoStart);
             return;
         }
+        staged.refreshAutoStart();
         self.settings = staged;
         self.armUpdateCheck();
         self.key_failed = false;
@@ -621,7 +624,7 @@ const App = struct {
         }
         switch (id) {
             key_timer => {
-                if (!self.settings.enabled or self.paused or self.key_due == 0) return;
+                if (!self.power.keyAllowed(self.settings.enabled, self.paused, self.power_failed, self.settings.virtual_key) or self.key_due == 0) return;
                 const wait = keyWait(self.key_due, tm.tickNow());
                 if (wait != 0) {
                     // A queued WM_TIMER may belong to a previous arm.
@@ -664,7 +667,7 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
     }
     if (!app.ready) return DefWindowProcW(hwnd, msg, wp, lp);
     if (app.taskbar != 0 and msg == app.taskbar) {
-        if (!app.tray.add(hwnd, app.instance, app.settings.enabled)) app.warn(.ErrorTrayIcon);
+        if (!app.tray.add(hwnd, app.instance, app.settings.enabled and !app.power_failed)) app.warn(.ErrorTrayIcon);
         app.refresh();
         return 0;
     }
@@ -680,7 +683,7 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
                         return 0;
                     }
                     app.menu_open = true;
-                    const selected = app.tray.menu(app.settings, app.paused, app.power.display, owner);
+                    const selected = app.tray.menu(app.settings, app.paused, app.power.display, app.power_failed, owner);
                     app.menu_open = false;
                     if (!app.closing) app.command(selected);
                 }
@@ -753,7 +756,7 @@ pub fn main() u8 {
         app.warn(.ErrorAlreadyRunning);
         return 0;
     }
-    app.settings.auto_start = cfg.autoStartEnabled();
+    app.settings.refreshAutoStart();
     app.instance = GetModuleHandleW(null);
     if (InitCommonControlsEx(&.{}) == 0) return 1;
     app.taskbar = RegisterWindowMessageW(w("TaskbarCreated"));

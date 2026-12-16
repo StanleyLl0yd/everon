@@ -56,3 +56,6 @@
 "update_install_confirm" = "Aggiornamento verificato. Installarlo e riavviare Everon?";
 "update_install_failed" = "Impossibile installare l’aggiornamento in sicurezza. Aprire la pagina ufficiale per l’installazione manuale?";
 "update_install_restart" = "Installa e riavvia";
+"settings_login_pending" = "Elemento di login registrato; approvazione richiesta";
+"settings_login_unavailable" = "Elemento di login non disponibile";
+"settings_open_login_items" = "Apri elementi di login";

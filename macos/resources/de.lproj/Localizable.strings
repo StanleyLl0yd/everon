@@ -56,3 +56,6 @@
 "update_install_confirm" = "Das Update wurde geprüft. Jetzt installieren und Everon neu starten?";
 "update_install_failed" = "Das Update konnte nicht sicher installiert werden. Offizielle Release-Seite zur manuellen Installation öffnen?";
 "update_install_restart" = "Installieren und neu starten";
+"settings_login_pending" = "Anmeldeobjekt registriert; Genehmigung erforderlich";
+"settings_login_unavailable" = "Anmeldeobjekt nicht verfügbar";
+"settings_open_login_items" = "Anmeldeobjekte öffnen";

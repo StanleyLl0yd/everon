@@ -706,6 +706,11 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     }
 }
 
+- (void)openLoginItems:(id)sender {
+    (void)sender;
+    [SMAppService openSystemSettingsLoginItems];
+}
+
 - (void)showSettings:(id)sender {
     (void)sender;
     if (self.dialogOpen) return;
@@ -728,6 +733,14 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     SMAppServiceStatus loginStatus = SMAppService.mainAppService.status;
     BOOL oldLogin = loginStatus == SMAppServiceStatusEnabled || loginStatus == SMAppServiceStatusRequiresApproval;
     login.state = oldLogin ? NSControlStateValueOn : NSControlStateValueOff;
+    if (loginStatus == SMAppServiceStatusRequiresApproval)
+        login.title = [Localization string:@"settings_login_pending"];
+    if (loginStatus == SMAppServiceStatusNotFound) {
+        login.title = [Localization string:@"settings_login_unavailable"];
+        login.enabled = NO;
+    }
+    NSButton *loginItems = [NSButton buttonWithTitle:[Localization string:@"settings_open_login_items"]
+                                             target:self action:@selector(openLoginItems:)];
     NSButton *saver = [NSButton checkboxWithTitle:[Localization string:@"settings_respect_saver"] target:nil action:nil];
     saver.state = [defaults boolForKey:@"RespectBatterySaver"] ? NSControlStateValueOn : NSControlStateValueOff;
     NSButton *battery = [NSButton checkboxWithTitle:[Localization string:@"settings_display_battery"] target:nil action:nil];
@@ -766,6 +779,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
         @[[NSTextField labelWithString:@""], notifications],
         @[[NSTextField labelWithString:@""], autoUpdates],
         @[[NSTextField labelWithString:@""], login],
+        @[[NSTextField labelWithString:@""], loginItems],
         @[[NSTextField labelWithString:@""], saver],
         @[[NSTextField labelWithString:@""], battery],
         @[[NSTextField labelWithString:[Localization string:@"menu_timer"]], mode],
@@ -778,7 +792,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     ]];
     grid.rowSpacing = 8;
     grid.columnSpacing = 12;
-    grid.frame = NSMakeRect(0, 0, 440, 380);
+    grid.frame = NSMakeRect(0, 0, 440, 408);
     alert.accessoryView = grid;
     [NSApp activateIgnoringOtherApps:YES];
 
@@ -859,6 +873,13 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     if (!success) {
         NSString *message = error.localizedDescription;
         [self showError:message ? message : [Localization string:@"launch_error"]];
+    }
+    if (success && enabled && service.status == SMAppServiceStatusRequiresApproval) {
+        NSAlert *approval = [NSAlert new];
+        approval.messageText = [Localization string:@"settings_login_pending"];
+        [approval addButtonWithTitle:[Localization string:@"settings_open_login_items"]];
+        [approval addButtonWithTitle:[Localization string:@"common_cancel"]];
+        if ([approval runModal] == NSAlertFirstButtonReturn) [SMAppService openSystemSettingsLoginItems];
     }
     return success;
 }

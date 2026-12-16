@@ -56,3 +56,6 @@
 "update_install_confirm" = "Обновление проверено. Установить его и перезапустить Everon?";
 "update_install_failed" = "Не удалось безопасно установить обновление. Открыть страницу релиза для ручной установки?";
 "update_install_restart" = "Установить и перезапустить";
+"settings_login_pending" = "Автозапуск зарегистрирован; нужно разрешение";
+"settings_login_unavailable" = "Автозапуск недоступен";
+"settings_open_login_items" = "Открыть объекты входа";

@@ -76,6 +76,7 @@ fn controls(hwnd: H, state: *State) void {
     const key_on = selection(hwnd, a.IDC_KEY_COMBO) != 0;
     for ([_]i32{ a.IDC_PERIOD_EDIT, a.IDC_PERIOD_LABEL, a.IDC_PERIOD_SECONDS_LABEL }) |id| enabled(hwnd, id, key_on);
     enabled(hwnd, a.IDC_ALLOW_DISPLAY_BATTERY, checked(hwnd, a.IDC_KEEPDISPLAY_CHECK));
+    enabled(hwnd, a.IDC_AUTOSTART_CHECK, state.settings.auto_start_status != .unavailable and state.settings.auto_start_status != .unsupported);
     const duration = checked(hwnd, a.IDC_TIMER_DURATION);
     enabled(hwnd, a.IDC_TIMER_DURATION_EDIT, duration);
     enabled(hwnd, a.IDC_TIMER_DURATION_LABEL, duration);
@@ -97,6 +98,12 @@ fn localizeSettings(hwnd: H, state: *State, key_index: usize, hotkey_index: usiz
         .{ 1, .ButtonOK },                                       .{ 2, .ButtonCancel },
     };
     for (labels) |item| tx(hwnd, item[0], lang, item[1]);
+    tx(hwnd, a.IDC_AUTOSTART_CHECK, lang, switch (state.settings.auto_start_status) {
+        .different_path => .SettingsAutoStartOther,
+        .unavailable => .SettingsAutoStartUnknown,
+        .unsupported => .SettingsAutoStartUnsupported,
+        else => .SettingsAutoStart,
+    });
     _ = combo(hwnd, a.IDC_KEY_COMBO, a.CB_RESETCONTENT, 0, 0);
     add(hwnd, a.IDC_KEY_COMBO, l.get(lang, .SettingsKeyPressOff));
     for ([_][:0]const u16{ w("F15"), w("F16"), w("F17") }) |v| add(hwnd, a.IDC_KEY_COMBO, v);

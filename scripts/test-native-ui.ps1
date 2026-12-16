@@ -489,7 +489,22 @@ function Test-LanguageAutoStart($process, [IntPtr]$window, [string]$exe) {
     $dialog = Open-OwnedSettings $process $window
     if ([EveronRuntimeProbe]::Checked($dialog,1004,$process.Id)) { throw 'Externally disabled autostart not reflected' }
     Close-OwnedSettings $process $window $dialog $false
-    return [ordered]@{ allSixNativeLabels='PASS'; allSixUpdateOptOutLabels='PASS'; updateOptOut='PASS'; cancel='PASS'; accept='PASS'; quotedPath='PASS'; disable='PASS'; externalRefresh='PASS' }
+    $other = '"C:\Everon-other.exe"'
+    New-ItemProperty $run -Name Everon -Value $other -PropertyType String -Force | Out-Null
+    $dialog = Open-OwnedSettings $process $window
+    if ([EveronRuntimeProbe]::Checked($dialog,1004,$process.Id) -or
+        [EveronRuntimeProbe]::ReadText($dialog,1004,$process.Id) -cne 'Register startup (other path)') { throw 'Mismatched startup path not disclosed' }
+    Close-OwnedSettings $process $window $dialog $true
+    if ((Get-ItemPropertyValue $run -Name Everon) -cne $other) { throw 'Unchanged settings overwrote foreign startup path' }
+    Remove-ItemProperty $run -Name Everon
+    New-ItemProperty $run -Name Everon -Value 42 -PropertyType DWord -Force | Out-Null
+    $dialog = Open-OwnedSettings $process $window
+    if ([EveronRuntimeProbe]::Checked($dialog,1004,$process.Id) -or
+        [EveronRuntimeProbe]::ReadText($dialog,1004,$process.Id) -cne 'Startup registration unavailable') { throw 'Unreadable startup registration not disclosed' }
+    Close-OwnedSettings $process $window $dialog $true
+    if ((Get-ItemPropertyValue $run -Name Everon) -ne 42) { throw 'Unchanged settings overwrote unknown registration' }
+    Remove-ItemProperty $run -Name Everon
+    return [ordered]@{ allSixNativeLabels='PASS'; allSixUpdateOptOutLabels='PASS'; updateOptOut='PASS'; cancel='PASS'; accept='PASS'; quotedPath='PASS'; disable='PASS'; externalRefresh='PASS'; mismatchAndUnknown='PASS' }
 }
 
 function Wait-OwnedTray($process, [IntPtr]$window) {
