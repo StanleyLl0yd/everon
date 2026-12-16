@@ -56,3 +56,4 @@
 "update_install_confirm" = "Actualización verificada. ¿Instalarla y reiniciar Everon?";
 "update_install_failed" = "No se pudo instalar la actualización de forma segura. ¿Abrir la página oficial para instalarla manualmente?";
 "update_install_restart" = "Instalar y reiniciar";
+"update_recovery_instructions" = "La actualización se interrumpió o no terminó correctamente. Conserve esta carpeta privada de recuperación. La aplicación instalada e install/Everon.app pueden contener versiones diferentes; no suponga cuál es la original. Cierre todas las instancias de Everon antes de cualquier sustitución manual. Utilice una versión oficial verificada y compatible con macOS. No elimine la cuarentena ni eluda Gatekeeper. Consulte la página oficial y la documentación de actualización.";

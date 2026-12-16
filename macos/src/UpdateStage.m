@@ -223,6 +223,53 @@ static uint32_t be32(const unsigned char *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
 }
 static uint64_t be64(const unsigned char *p) { return ((uint64_t)be32(p) << 32) | be32(p+4); }
+static BOOL minimumOSAllowed(uint32_t packed) {
+    NSOperatingSystemVersion minimum = {packed >> 16, (packed >> 8) & 255, packed & 255};
+    return minimum.majorVersion > 0 && [NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:minimum];
+}
+static BOOL declaredMinimumAllowed(id value) {
+    if (![value isKindOfClass:NSString.class]) return NO;
+    NSArray<NSString *> *parts = [value componentsSeparatedByString:@"."];
+    if (parts.count < 1 || parts.count > 3) return NO;
+    uint32_t fields[3] = {0};
+    for (NSUInteger i = 0; i < parts.count; i++) {
+        NSString *part = parts[i];
+        if (!part.length || part.length > 5) return NO;
+        uint32_t limit = i == 0 ? 65535 : 255;
+        for (NSUInteger j = 0; j < part.length; j++) {
+            unichar ch = [part characterAtIndex:j];
+            if (ch < '0' || ch > '9') return NO;
+            fields[i] = fields[i] * 10 + (uint32_t)(ch - '0');
+        }
+        if (fields[i] > limit) return NO;
+    }
+    return minimumOSAllowed((fields[0] << 16) | (fields[1] << 8) | fields[2]);
+}
+static BOOL sliceMinimumAllowed(const unsigned char *slice, uint64_t length) {
+    uint32_t count = le32(slice+16), size = le32(slice+20);
+    if (size > length-32 || count > size/8) return NO;
+    uint32_t cursor = 0, minimum = 0;
+    BOOL found = NO;
+    for (uint32_t i = 0; i < count; i++) {
+        if (cursor > size || size-cursor < 8) return NO;
+        const unsigned char *command = slice+32+cursor;
+        uint32_t kind = le32(command), bytes = le32(command+4);
+        if (bytes < 8 || bytes % 8 || bytes > size-cursor) return NO;
+        if (kind == LC_BUILD_VERSION || kind == LC_VERSION_MIN_MACOSX) {
+            if (found) return NO;
+            if (kind == LC_BUILD_VERSION) {
+                if (bytes < 24 || le32(command+8) != PLATFORM_MACOS) return NO;
+                minimum = le32(command+12);
+            } else {
+                if (bytes < 16) return NO;
+                minimum = le32(command+8);
+            }
+            found = YES;
+        }
+        cursor += bytes;
+    }
+    return cursor == size && found && minimumOSAllowed(minimum);
+}
 static BOOL universalBinary(NSData *data) {
     const unsigned char *p = data.bytes;
     if (data.length < 8) return NO;
@@ -241,7 +288,8 @@ static BOOL universalBinary(NSData *data) {
         uint64_t length = wide ? be64(entry+16) : be32(entry+12);
         if (offset < header || offset > data.length || length < 32 || length > data.length-offset) return NO;
         const unsigned char *slice = p+(size_t)offset;
-        if (le32(slice) != MH_MAGIC_64 || le32(slice+4) != cpu || le32(slice+12) != MH_EXECUTE) return NO;
+        if (le32(slice) != MH_MAGIC_64 || le32(slice+4) != cpu || le32(slice+12) != MH_EXECUTE ||
+            !sliceMinimumAllowed(slice, length)) return NO;
         if (cpu == CPU_TYPE_X86_64 && !x64) x64 = YES;
         else if (cpu == CPU_TYPE_ARM64 && !arm64) arm64 = YES;
         else return NO;
@@ -257,7 +305,7 @@ static BOOL validateBundle(NSURL *root, NSString *version) {
         ![info[@"CFBundleExecutable"] isEqual:@"Everon"] ||
         ![info[@"CFBundlePackageType"] isEqual:@"APPL"] ||
         ![info[@"CFBundleShortVersionString"] isEqual:version] ||
-        ![info[@"CFBundleVersion"] isEqual:version]) return NO;
+        ![info[@"CFBundleVersion"] isEqual:version] || !declaredMinimumAllowed(info[@"LSMinimumSystemVersion"])) return NO;
     NSData *binary = [NSData dataWithContentsOfURL:[bundle URLByAppendingPathComponent:@"Contents/MacOS/Everon"]
                                         options:NSDataReadingMappedIfSafe error:NULL];
     if (!universalBinary(binary)) return NO;

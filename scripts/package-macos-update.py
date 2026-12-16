@@ -3,6 +3,8 @@
 import argparse
 from pathlib import Path
 import re
+import plistlib
+import shutil
 import stat
 import struct
 import subprocess
@@ -94,6 +96,18 @@ def test():
             subprocess.run([str(TEST_EXECUTABLE), "--reject-archive", str(candidate), version], check=True)
         candidate = root / "truncated.zip"
         candidate.write_bytes(raw[:-1])
+        subprocess.run([str(TEST_EXECUTABLE), "--reject-archive", str(candidate), version], check=True)
+        # Valid ad-hoc signature, but incompatible declared minimum.
+        incompatible = root / "Everon.app"
+        shutil.copytree(APP, incompatible)
+        plist = incompatible / "Contents/Info.plist"
+        info = plistlib.loads(plist.read_bytes())
+        info["LSMinimumSystemVersion"] = "65535.0"
+        plist.write_bytes(plistlib.dumps(info))
+        subprocess.run(["codesign", "--force", "--sign", "-", str(incompatible)], check=True)
+        subprocess.run(["codesign", "--verify", "--strict", str(incompatible)], check=True)
+        candidate = root / "incompatible.zip"
+        package(incompatible, candidate)
         subprocess.run([str(TEST_EXECUTABLE), "--reject-archive", str(candidate), version], check=True)
     print("Real package extraction and malformed archive tests passed")
 
