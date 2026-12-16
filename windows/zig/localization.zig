@@ -1,7 +1,7 @@
 const std = @import("std");
 const a = @import("win32.zig");
 const w = std.unicode.utf8ToUtf16LeStringLiteral;
-pub const version = "3.3.2";
+pub const version = "3.3.3";
 pub const Language = enum(u8) { english, russian, french, german, italian, spanish };
 pub const StringID = enum {
     MenuEnable,

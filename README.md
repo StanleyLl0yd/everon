@@ -24,15 +24,15 @@ It's a small native app for Windows and macOS that lives in your system tray or 
 
 ## Get Everon
 
-**The next release (3.3.3) requires macOS 15 Sequoia or later.** The current published release, [3.3.2](https://github.com/StanleyLl0yd/everon/releases/tag/v3.3.2), remains available for macOS 13 Ventura and 14 Sonoma. On those systems, do not install 3.3.3 or later; existing updaters may still offer an incompatible release. Disable daily update checks in Settings if you remain on an older OS. Older macOS releases no longer receive regular security updates from Apple.
+**Starting with 3.3.3, Everon requires macOS 15 Sequoia or later.** The last release targeting older systems, [3.3.2](https://github.com/StanleyLl0yd/everon/releases/tag/v3.3.2), remains available for macOS 13 Ventura and 14 Sonoma. On those systems, do not install 3.3.3 or later; existing updaters may still offer an incompatible release. Disable daily update checks in Settings if you remain on an older OS. Older macOS releases no longer receive regular security updates from Apple.
 
-**Version 3.3.2** — choose the build for your computer. Download sizes for this release: Windows x64 1.07 MiB, ARM64 980 KiB, macOS Universal 2 ZIP 1.18 MiB.
+**Version 3.3.3** — choose the build for your computer.
 
 | Platform | Download |
 | --- | --- |
 | Windows x64 | [Everon.exe](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon.exe) |
 | Windows ARM64 | [Everon-arm64.exe](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon-arm64.exe) |
-| macOS 13+ (Apple silicon & Intel) | [Everon-macOS-universal.zip](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon-macOS-universal.zip) |
+| macOS 15+ (Apple silicon & Intel) | [Everon-macOS-universal.zip](https://github.com/StanleyLl0yd/everon/releases/latest/download/Everon-macOS-universal.zip) |
 
 [All releases, release notes and SHA-256 checksums](https://github.com/StanleyLl0yd/everon/releases/latest)
 
@@ -56,7 +56,7 @@ Moving your portable Windows EXE? Re-enable autostart if you use it, so Windows 
 
 ## Updates
 
-**Windows 3.3.0 and 3.3.1:** if the update check fails, exit Everon and manually replace its EXE with the official 3.3.2 build for your architecture at the same path. A Windows checkout line-ending issue prevented the affected builds from loading the embedded publisher key. The key itself and signature requirements are unchanged. Windows versions before 3.3.0 and macOS versions before 3.3.0 also need an initial manual upgrade. The fixed Windows updater and eligible macOS installations support signed updates. Use **Check for updates** in the tray or menu bar to review a newer stable version and its download size, or open the official release notes. Automatic checks are enabled by default and contact `api.github.com` over HTTPS once per 24 hours while Everon is open (including first launch or a missed check at startup/resume). Disable **Check for updates daily** in Settings to stop automatic checks; manual checks remain available. Checking a newer version also retrieves signed metadata from GitHub. Application binaries are downloaded and installed only on explicit user action.
+**Windows 3.3.0 and 3.3.1:** if the update check fails, exit Everon and manually replace its EXE with the latest official build for your architecture at the same path. A Windows checkout line-ending issue prevented the affected builds from loading the embedded publisher key. The key itself and signature requirements are unchanged. Windows versions before 3.3.0 and macOS versions before 3.3.0 also need an initial manual upgrade. The fixed Windows updater and eligible macOS installations support signed updates. Use **Check for updates** in the tray or menu bar to review a newer stable version and its download size, or open the official release notes. Automatic checks are enabled by default and contact `api.github.com` over HTTPS once per 24 hours while Everon is open (including first launch or a missed check at startup/resume). Disable **Check for updates daily** in Settings to stop automatic checks; manual checks remain available. Checking a newer version also retrieves signed metadata from GitHub. Application binaries are downloaded and installed only on explicit user action.
 
 Everon verifies signed update metadata and the exact platform download before replacing the app. It preserves settings and an active timer and attempts to restore the previous version if startup fails. If the current location cannot be updated safely, download the new version manually. On macOS, use a writable, user-owned application location and follow normal Gatekeeper prompts.
 

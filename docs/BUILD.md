@@ -24,7 +24,7 @@ Self-update acceptance is defined in [UPDATE.md](UPDATE.md) and AGENTS.md. Combi
 
 ## macOS
 
-See [macOS build and acceptance notes](../macos/README.md). Universal 2 targets macOS 15+ starting with the next release, with hosted CI on macOS 26. The published 3.3.2 remains the last build targeting macOS 13+. The package is ad-hoc signed, not Developer ID signed or notarized. Physical battery, sleep, menu bar, login, hotkey, and Intel hardware acceptance remain separate from CI evidence. Use the OS's normal approval controls and respect organizational policy.
+See [macOS build and acceptance notes](../macos/README.md). Universal 2 targets macOS 15+ starting with 3.3.3, with hosted CI on macOS 26. The published 3.3.2 remains the last build targeting macOS 13+. The package is ad-hoc signed, not Developer ID signed or notarized. Physical battery, sleep, menu bar, login, hotkey, and Intel hardware acceptance remain separate from CI evidence. Use the OS's normal approval controls and respect organizational policy.
 
 ## Verify downloads
 

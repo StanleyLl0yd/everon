@@ -29,7 +29,7 @@ The native check uses the fixed public GitHub latest-release API with HTTPS cert
 
 ## macOS compatibility transition
 
-The next release targets macOS 15 or newer. Users on macOS 13/14 must remain on the official 3.3.2 release until they upgrade their OS. Existing 3.3.2 updaters authenticate the signed release but the v1 manifest does not advertise an OS minimum; they may offer a newer incompatible release. Do not authorize installation on those systems. Daily checks can be disabled. The existing startup-failure rollback is a separate safeguard, not a guarantee of safe installation across incompatible OS versions. No change to signed metadata or publisher trust is required.
+Starting with 3.3.3, releases target macOS 15 or newer. Users on macOS 13/14 must remain on the official 3.3.2 release until they upgrade their OS. Existing 3.3.2 updaters authenticate the signed release but the v1 manifest does not advertise an OS minimum; they may offer a newer incompatible release. Do not authorize installation on those systems. Daily checks can be disabled. The existing startup-failure rollback is a separate safeguard, not a guarantee of safe installation across incompatible OS versions. No change to signed metadata or publisher trust is required.
 
 ## Native replacement
 
