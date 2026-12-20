@@ -449,12 +449,23 @@ test "settings round trip and corrupted data" {
     try std.testing.expectEqual(settings.virtual_key, loaded.virtual_key);
     try std.testing.expect(loaded.keep_display and loaded.respect_battery_saver and !loaded.allow_display_on_battery and loaded.notify_toggle and loaded.enabled);
     try std.testing.expect(!loaded.auto_update);
-    const history: UpdateHistory = .{ .last_attempt_ms = 123456789, .last_notified = 0x000300030001 };
+    const history: UpdateHistory = .{ .last_attempt_ms = 123456789, .actual_attempt_ms = 123450000, .last_notified = 0x000300030001 };
     try std.testing.expect(history.save(test_path.ptr));
     try std.testing.expectEqual(history, UpdateHistory.load(test_path.ptr));
     settings.dirty = true;
     try std.testing.expect(settings.save(test_path.ptr));
     try std.testing.expectEqual(history, UpdateHistory.load(test_path.ptr));
+    {
+        const key = create(test_path.ptr) orelse return error.RegistryCreateFailed;
+        defer _ = RegCloseKey(key);
+        try std.testing.expectEqual(@as(i32, 0), RegDeleteValueW(key, w("LastUpdateActualAttemptMs")));
+    }
+    try std.testing.expectEqual(history.last_attempt_ms, UpdateHistory.load(test_path.ptr).actual_attempt_ms);
+    const cached: UpdateCache = @splat(0x5a);
+    saveUpdateCache(test_path.ptr, cached);
+    try std.testing.expectEqual(cached, loadUpdateCache(test_path.ptr) orelse return error.RegistryReadFailed);
+    saveUpdateCache(test_path.ptr, null);
+    try std.testing.expect(loadUpdateCache(test_path.ptr) == null);
     try std.testing.expectEqual(settings.language, loaded.language);
     try std.testing.expectEqual(settings.hotkey, loaded.hotkey);
     try std.testing.expectEqual(settings.timer.mode, loaded.timer.mode);

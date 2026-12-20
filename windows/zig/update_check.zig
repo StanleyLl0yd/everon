@@ -217,7 +217,7 @@ test "cancelled download does not start a network session" {
 }
 
 test "cached offer encoding preserves signed bytes and rejects invalid length" {
-    const original: Offer = .{ .manifest_size = 1025 };
+    const original: Offer = .{ .manifest_size = 1025, .manifest_bytes = @splat(0x61), .signature = @splat(0x5a) };
     const bytes = original.encode();
     const restored = Offer.decode(&bytes);
     try std.testing.expectEqual(original, restored);

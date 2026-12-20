@@ -337,14 +337,12 @@ const App = struct {
                     if (manual) self.notify(.UpdateFailed);
                     return;
                 };
-                const code = versionCode(available.version);
                 self.available_version = available.version;
                 cfg.saveUpdateCache(cfg.path, signed_offer.encode());
                 if (manual or self.settings.auto_update) {
                     text.add(l.get(self.settings.language, .UpdateAvailable));
                     appendVersion(&text, available.version);
                     offer = signed_offer;
-                    self.update_history.last_notified = code;
                 }
             },
         }
@@ -352,7 +350,13 @@ const App = struct {
         self.armUpdateCheck();
         if (text.len == 0 or self.closing) return;
         if (!manual or self.modal or self.menu_open) {
+            const attempted = self.tray.added;
             self.tray.notify(self.settings.language, text.slice(), false);
+            // Shell invocation is not a delivery receipt.
+            if (attempted and self.available_version != null) {
+                self.update_history.last_notified = versionCode(self.available_version.?);
+                _ = self.update_history.save(cfg.path);
+            }
             return;
         }
         self.modal = true;
