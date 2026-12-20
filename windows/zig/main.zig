@@ -243,6 +243,7 @@ const App = struct {
     key_due: u64 = 0,
     update_schedule: schedule.Schedule = .{},
     update_history: cfg.UpdateHistory = .{},
+    available_version: ?manifest.Version = null,
     update_thread: H = null,
     installing: bool = false,
     fn armUpdateCheck(self: *App) void {
@@ -301,6 +302,7 @@ const App = struct {
         const result = update_result;
         var text: a.Text = .{};
         var offer: ?update.Offer = null;
+        self.available_version = null;
         switch (result) {
             .failure => if (manual) {
                 text.add(l.get(self.settings.language, .UpdateFailed));
@@ -310,16 +312,18 @@ const App = struct {
             },
             .available => |signed_offer| {
                 const available = signed_offer.authenticate(manifest.parseVersion(l.version) catch unreachable) catch {
+                    _ = self.update_history.save(cfg.path);
                     self.armUpdateCheck();
                     if (manual) self.notify(.UpdateFailed);
                     return;
                 };
                 const code = versionCode(available.version);
-                if (manual or (self.settings.auto_update and code > self.update_history.last_notified)) {
+                self.available_version = available.version;
+                if (manual or self.settings.auto_update) {
                     text.add(l.get(self.settings.language, .UpdateAvailable));
                     appendVersion(&text, available.version);
                     offer = signed_offer;
-                    self.update_history.last_notified = @max(code, self.update_history.last_notified);
+                    self.update_history.last_notified = code;
                 }
             },
         }
@@ -683,7 +687,7 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
                         return 0;
                     }
                     app.menu_open = true;
-                    const selected = app.tray.menu(app.settings, app.paused, app.power.display, app.power_failed, owner);
+                    const selected = app.tray.menu(app.settings, app.paused, app.power.display, app.power_failed, owner, app.available_version);
                     app.menu_open = false;
                     if (!app.closing) app.command(selected);
                 }
