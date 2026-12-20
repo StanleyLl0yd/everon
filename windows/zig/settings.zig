@@ -217,12 +217,15 @@ pub const Settings = struct {
 // overwritten by accepting or cancelling a previously opened settings dialog.
 pub const UpdateHistory = struct {
     last_attempt_ms: u64 = 0,
+    actual_attempt_ms: u64 = 0,
     last_notified: u64 = 0,
     pub fn load(key_path: [*:0]const u16) UpdateHistory {
         const key = open(key_path) orelse return .{};
         defer _ = RegCloseKey(key);
+        const last = read(u64, key, w("LastUpdateAttemptMs"), rrf_qword) orelse 0;
         return .{
-            .last_attempt_ms = read(u64, key, w("LastUpdateAttemptMs"), rrf_qword) orelse 0,
+            .last_attempt_ms = last,
+            .actual_attempt_ms = read(u64, key, w("LastUpdateActualAttemptMs"), rrf_qword) orelse last,
             .last_notified = read(u64, key, w("LastUpdateNotified"), rrf_qword) orelse 0,
         };
     }
@@ -231,9 +234,28 @@ pub const UpdateHistory = struct {
         defer _ = RegCloseKey(key);
         const attempt = write(key, w("LastUpdateAttemptMs"), reg_qword, self.last_attempt_ms);
         const notified = write(key, w("LastUpdateNotified"), reg_qword, self.last_notified);
-        return attempt and notified;
+        const actual = write(key, w("LastUpdateActualAttemptMs"), reg_qword, self.actual_attempt_ms);
+        return attempt and notified and actual;
     }
 };
+
+pub const UpdateCache = [1410]u8;
+
+pub fn loadUpdateCache(key_path: [*:0]const u16) ?UpdateCache {
+    const key = open(key_path) orelse return null;
+    defer _ = RegCloseKey(key);
+    return read(UpdateCache, key, w("VerifiedUpdateOffer"), rrf_binary);
+}
+
+pub fn saveUpdateCache(key_path: [*:0]const u16, cache: ?UpdateCache) void {
+    const key = create(key_path) orelse return;
+    defer _ = RegCloseKey(key);
+    if (cache) |value| {
+        _ = write(key, w("VerifiedUpdateOffer"), reg_binary, value);
+    } else {
+        _ = RegDeleteValueW(key, w("VerifiedUpdateOffer"));
+    }
+}
 
 pub fn validPeriod(value: u32) bool {
     return value >= 1 and value <= 86400;
@@ -427,12 +449,23 @@ test "settings round trip and corrupted data" {
     try std.testing.expectEqual(settings.virtual_key, loaded.virtual_key);
     try std.testing.expect(loaded.keep_display and loaded.respect_battery_saver and !loaded.allow_display_on_battery and loaded.notify_toggle and loaded.enabled);
     try std.testing.expect(!loaded.auto_update);
-    const history: UpdateHistory = .{ .last_attempt_ms = 123456789, .last_notified = 0x000300030001 };
+    const history: UpdateHistory = .{ .last_attempt_ms = 123456789, .actual_attempt_ms = 123450000, .last_notified = 0x000300030001 };
     try std.testing.expect(history.save(test_path.ptr));
     try std.testing.expectEqual(history, UpdateHistory.load(test_path.ptr));
     settings.dirty = true;
     try std.testing.expect(settings.save(test_path.ptr));
     try std.testing.expectEqual(history, UpdateHistory.load(test_path.ptr));
+    {
+        const key = create(test_path.ptr) orelse return error.RegistryCreateFailed;
+        defer _ = RegCloseKey(key);
+        try std.testing.expectEqual(@as(i32, 0), RegDeleteValueW(key, w("LastUpdateActualAttemptMs")));
+    }
+    try std.testing.expectEqual(history.last_attempt_ms, UpdateHistory.load(test_path.ptr).actual_attempt_ms);
+    const cached: UpdateCache = @splat(0x5a);
+    saveUpdateCache(test_path.ptr, cached);
+    try std.testing.expectEqual(cached, loadUpdateCache(test_path.ptr) orelse return error.RegistryReadFailed);
+    saveUpdateCache(test_path.ptr, null);
+    try std.testing.expect(loadUpdateCache(test_path.ptr) == null);
     try std.testing.expectEqual(settings.language, loaded.language);
     try std.testing.expectEqual(settings.hotkey, loaded.hotkey);
     try std.testing.expectEqual(settings.timer.mode, loaded.timer.mode);

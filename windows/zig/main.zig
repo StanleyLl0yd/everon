@@ -243,15 +243,33 @@ const App = struct {
     key_due: u64 = 0,
     update_schedule: schedule.Schedule = .{},
     update_history: cfg.UpdateHistory = .{},
+    available_version: ?manifest.Version = null,
     update_thread: H = null,
     installing: bool = false,
+    fn updateStatus(self: *App) dialogs.UpdateStatus {
+        return .{
+            .last = self.update_history.actual_attempt_ms,
+            .next = tm.utcNow() / 10000 +| self.update_schedule.remaining(tm.tickNow()),
+            .automatic = self.settings.auto_update,
+            .checking = self.update_schedule.running,
+        };
+    }
     fn armUpdateCheck(self: *App) void {
+        dialogs.refreshUpdateStatus(self.updateStatus());
         self.cancel(update_timer);
         if (!self.settings.auto_update or self.update_schedule.running or self.closing or self.installing) return;
         _ = self.set(update_timer, @intCast(@max(1, self.update_schedule.remaining(tm.tickNow()))));
     }
     fn restoreUpdates(self: *App) void {
         self.update_history = cfg.UpdateHistory.load(cfg.path);
+        if (cfg.loadUpdateCache(cfg.path)) |bytes| {
+            const cached = update.Offer.decode(&bytes);
+            if (cached.authenticate(manifest.parseVersion(l.version) catch unreachable)) |verified| {
+                self.available_version = verified.version;
+            } else |_| {
+                cfg.saveUpdateCache(cfg.path, null);
+            }
+        }
         const now = tm.utcNow() / 10000;
         self.update_schedule.restore(self.update_history.last_attempt_ms, now, tm.tickNow());
         if (self.update_history.last_attempt_ms > now) {
@@ -276,7 +294,9 @@ const App = struct {
         }
         self.cancel(update_timer);
         self.update_history.last_attempt_ms = tm.utcNow() / 10000;
+        self.update_history.actual_attempt_ms = self.update_history.last_attempt_ms;
         _ = self.update_history.save(cfg.path);
+        dialogs.refreshUpdateStatus(self.updateStatus());
         update_result = .failure;
         self.update_thread = CreateThread(null, 0, updateWorker, self.hwnd, 0, null);
         if (self.update_thread == null) {
@@ -301,6 +321,8 @@ const App = struct {
         const result = update_result;
         var text: a.Text = .{};
         var offer: ?update.Offer = null;
+        self.available_version = null;
+        cfg.saveUpdateCache(cfg.path, null);
         switch (result) {
             .failure => if (manual) {
                 text.add(l.get(self.settings.language, .UpdateFailed));
@@ -310,16 +332,17 @@ const App = struct {
             },
             .available => |signed_offer| {
                 const available = signed_offer.authenticate(manifest.parseVersion(l.version) catch unreachable) catch {
+                    _ = self.update_history.save(cfg.path);
                     self.armUpdateCheck();
                     if (manual) self.notify(.UpdateFailed);
                     return;
                 };
-                const code = versionCode(available.version);
-                if (manual or (self.settings.auto_update and code > self.update_history.last_notified)) {
+                self.available_version = available.version;
+                cfg.saveUpdateCache(cfg.path, signed_offer.encode());
+                if (manual or self.settings.auto_update) {
                     text.add(l.get(self.settings.language, .UpdateAvailable));
                     appendVersion(&text, available.version);
                     offer = signed_offer;
-                    self.update_history.last_notified = @max(code, self.update_history.last_notified);
                 }
             },
         }
@@ -327,7 +350,13 @@ const App = struct {
         self.armUpdateCheck();
         if (text.len == 0 or self.closing) return;
         if (!manual or self.modal or self.menu_open) {
+            const attempted = self.tray.added;
             self.tray.notify(self.settings.language, text.slice(), false);
+            // Shell invocation is not a delivery receipt.
+            if (attempted and self.available_version != null) {
+                self.update_history.last_notified = versionCode(self.available_version.?);
+                _ = self.update_history.save(cfg.path);
+            }
             return;
         }
         self.modal = true;
@@ -551,7 +580,7 @@ const App = struct {
         const original = self.settings;
         var staged = original;
         self.modal = true;
-        const accepted = dialogs.showSettings(self.instance, self.hwnd, &staged);
+        const accepted = dialogs.showSettings(self.instance, self.hwnd, &staged, self.updateStatus());
         if (self.finishDialog() or !accepted) return;
         // A nested modal message loop can expire or toggle the live timer.
         const changed_timer = original.timer.mode != staged.timer.mode or original.timer.duration_minutes != staged.timer.duration_minutes or original.timer.until_time.hour != staged.timer.until_time.hour or original.timer.until_time.minute != staged.timer.until_time.minute;
@@ -683,7 +712,7 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
                         return 0;
                     }
                     app.menu_open = true;
-                    const selected = app.tray.menu(app.settings, app.paused, app.power.display, app.power_failed, owner);
+                    const selected = app.tray.menu(app.settings, app.paused, app.power.display, app.power_failed, owner, app.available_version);
                     app.menu_open = false;
                     if (!app.closing) app.command(selected);
                 }

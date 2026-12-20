@@ -117,6 +117,22 @@ pub const Offer = struct {
     manifest_bytes: [1024]u8 = @splat(0),
     manifest_size: u16 = 0,
     signature: [384]u8 = @splat(0),
+    pub fn encode(self: *const Offer) [1410]u8 {
+        var bytes: [1410]u8 = undefined;
+        std.mem.writeInt(u16, bytes[0..2], self.manifest_size, .little);
+        @memcpy(bytes[2..1026], &self.manifest_bytes);
+        @memcpy(bytes[1026..], &self.signature);
+        return bytes;
+    }
+
+    pub fn decode(bytes: *const [1410]u8) Offer {
+        return .{
+            .manifest_size = std.mem.readInt(u16, bytes[0..2], .little),
+            .manifest_bytes = bytes[2..1026].*,
+            .signature = bytes[1026..].*,
+        };
+    }
+
     pub fn authenticate(self: *const Offer, current: protocol.Version) !protocol.Manifest {
         if (self.manifest_size == 0 or self.manifest_size > self.manifest_bytes.len) return error.InvalidRelease;
         return protocol.authenticatePinned(self.manifest_bytes[0..self.manifest_size], &self.signature, current);
@@ -198,4 +214,12 @@ test "cancelled download does not start a network session" {
     var buffer: [8]u8 = @splat(0xa5);
     try std.testing.expectError(error.Cancelled, receiveCancellable(w("invalid.invalid"), w("/"), &buffer, false, false, &cancel));
     try std.testing.expectEqualSlices(u8, &@as([8]u8, @splat(0xa5)), &buffer);
+}
+
+test "cached offer encoding preserves signed bytes and rejects invalid length" {
+    const original: Offer = .{ .manifest_size = 1025, .manifest_bytes = @splat(0x61), .signature = @splat(0x5a) };
+    const bytes = original.encode();
+    const restored = Offer.decode(&bytes);
+    try std.testing.expectEqual(original, restored);
+    try std.testing.expectError(error.InvalidRelease, restored.authenticate(.{ 3, 3, 5 }));
 }

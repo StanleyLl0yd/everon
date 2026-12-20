@@ -41,6 +41,19 @@ pub fn utcNow() u64 {
     return fileTimeValue(ft);
 }
 
+extern "kernel32" fn FileTimeToSystemTime(*const FileTime, *SystemTime) callconv(.c) i32;
+extern "kernel32" fn SystemTimeToTzSpecificLocalTime(?*const anyopaque, *const SystemTime, *SystemTime) callconv(.c) i32;
+
+pub fn localFromFileTimeMs(ms: u64) ?SystemTime {
+    if (ms == 0 or ms > @as(u64, std.math.maxInt(i64)) / ticks_per_ms) return null;
+    const value = ms * ticks_per_ms;
+    const ft: FileTime = .{ .low = @truncate(value), .high = @intCast(value >> 32) };
+    var utc: SystemTime = .{};
+    var local: SystemTime = .{};
+    if (FileTimeToSystemTime(&ft, &utc) == 0 or SystemTimeToTzSpecificLocalTime(null, &utc, &local) == 0) return null;
+    return local;
+}
+
 pub fn tickNow() u64 {
     return GetTickCount64();
 }
@@ -310,4 +323,16 @@ test "duration clock changes preserve monotonic remainder and cap restored durat
     var until: Timer = .{ .mode = .until_time, .end_utc = initial };
     try std.testing.expect(!until.reconcileUtc(initial + 1000, tick));
     try std.testing.expectEqual(initial, until.end_utc);
+}
+
+test "update timestamps use the Windows file time epoch" {
+    const utc = SystemTime{ .year = 2026, .month = 12, .day = 17, .hour = 8, .minute = 44, .second = 38, .milliseconds = 238 };
+    const ms = utcFileTime(utc) / ticks_per_ms;
+    try std.testing.expectEqual(@as(u64, 13441970678238), ms);
+    var expected: SystemTime = .{};
+    try std.testing.expect(SystemTimeToTzSpecificLocalTime(null, &utc, &expected) != 0);
+    const local = localFromFileTimeMs(ms) orelse return error.InvalidTime;
+    try std.testing.expectEqual(expected, local);
+    try std.testing.expect(localFromFileTimeMs(0) == null);
+    try std.testing.expect(localFromFileTimeMs(std.math.maxInt(u64)) == null);
 }

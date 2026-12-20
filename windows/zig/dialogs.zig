@@ -15,10 +15,17 @@ const keys = [_]Key{
     .{ .label = w("Alt+F12"), .mods = 1, .vk = 0x7b },
     .{ .label = w("Ctrl+Shift+F12"), .mods = 6, .vk = 0x7b },
 };
+pub const UpdateStatus = struct {
+    last: u64 = 0,
+    next: u64 = 0,
+    automatic: bool = false,
+    checking: bool = false,
+};
 const State = struct {
     settings: cfg.Settings,
     parent: H,
     hwnd: H = null,
+    updates: UpdateStatus = .{},
     kind: enum { settings, duration, until, about },
 };
 fn tx(hwnd: H, id: i32, lang: Lang, sid: S) void {
@@ -85,6 +92,42 @@ fn controls(hwnd: H, state: *State) void {
     enabled(hwnd, a.IDC_TIMER_UNTIL_HINT, until);
     hint(hwnd, state);
 }
+fn updateTime(text: *a.Text, ms: u64, lang: Lang) void {
+    const date = tm.localFromFileTimeMs(ms) orelse {
+        text.add(l.get(lang, if (ms == 0) .UpdateNever else .UpdateUnknown));
+        return;
+    };
+    text.number(date.year, 4);
+    text.add(w("-"));
+    text.number(date.month, 2);
+    text.add(w("-"));
+    text.number(date.day, 2);
+    text.add(w(" "));
+    text.number(date.hour, 2);
+    text.add(w(":"));
+    text.number(date.minute, 2);
+}
+fn updateLabels(hwnd: H, state: *State) void {
+    const lang = state.settings.language;
+    var last: a.Text = .{};
+    last.add(l.get(lang, .UpdateLast));
+    updateTime(&last, state.updates.last, lang);
+    _ = a.SetDlgItemTextW(hwnd, a.IDC_UPDATE_LAST, last.slice().ptr);
+    var next: a.Text = .{};
+    next.add(l.get(lang, .UpdateNext));
+    if (!state.updates.automatic) {
+        next.add(l.get(lang, .UpdateOff));
+    } else if (state.updates.checking) {
+        next.add(l.get(lang, .UpdateInProgress));
+    } else updateTime(&next, state.updates.next, lang);
+    _ = a.SetDlgItemTextW(hwnd, a.IDC_UPDATE_NEXT, next.slice().ptr);
+}
+pub fn refreshUpdateStatus(status: UpdateStatus) void {
+    const state = active_state orelse return;
+    if (state.kind != .settings or state.hwnd == null) return;
+    state.updates = status;
+    updateLabels(state.hwnd, state);
+}
 fn localizeSettings(hwnd: H, state: *State, key_index: usize, hotkey_index: usize) void {
     const lang = state.settings.language;
     title(hwnd, lang, .SettingsTitle);
@@ -112,6 +155,7 @@ fn localizeSettings(hwnd: H, state: *State, key_index: usize, hotkey_index: usiz
     for (keys, 0..) |key, i| add(hwnd, a.IDC_HOTKEY_COMBO, if (i == 0) l.get(lang, .SettingsHotkeyNone) else key.label);
     select(hwnd, a.IDC_HOTKEY_COMBO, hotkey_index);
     controls(hwnd, state);
+    updateLabels(hwnd, state);
 }
 fn initSettings(hwnd: H, state: *State) void {
     const s = &state.settings;
@@ -313,8 +357,8 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
     }
     return 0;
 }
-pub fn showSettings(instance: H, parent: H, settings: *cfg.Settings) bool {
-    var state = State{ .settings = settings.*, .parent = parent, .kind = .settings };
+pub fn showSettings(instance: H, parent: H, settings: *cfg.Settings, updates: UpdateStatus) bool {
+    var state = State{ .settings = settings.*, .parent = parent, .kind = .settings, .updates = updates };
     if (runDialog(instance, a.IDD_SETTINGS, &state) != 1) return false;
     settings.* = state.settings;
     return true;

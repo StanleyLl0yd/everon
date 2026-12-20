@@ -30,6 +30,7 @@ extern "user32" fn CreatePopupMenu() callconv(.c) H;
 extern "user32" fn DestroyMenu(H) callconv(.c) i32;
 extern "user32" fn GetMenuItemCount(H) callconv(.c) i32;
 extern "user32" fn GetMenuItemID(H, i32) callconv(.c) u32;
+extern "user32" fn GetMenuStringW(H, u32, [*]u16, i32, u32) callconv(.c) i32;
 extern "user32" fn GetSubMenu(H, i32) callconv(.c) H;
 extern "user32" fn GetMenuState(H, u32, u32) callconv(.c) u32;
 extern "user32" fn AppendMenuW(H, u32, usize, ?a.Wide) callconv(.c) i32;
@@ -174,9 +175,9 @@ pub const Tray = struct {
         self.data.info_flags = if (warning) 2 else 1;
         _ = Shell_NotifyIconW(1, &self.data);
     }
-    pub fn menu(self: *Tray, s: cfg.Settings, paused: bool, display: bool, failed: bool, dialog: H) u32 {
+    pub fn menu(self: *Tray, s: cfg.Settings, paused: bool, display: bool, failed: bool, dialog: H, available: ?[3]u16) u32 {
         const owner = dialog orelse self.data.hwnd orelse return 0;
-        const menu_handle = buildMenu(s, paused, display, failed, dialog != null) orelse return 0;
+        const menu_handle = buildMenu(s, paused, display, failed, dialog != null, available) orelse return 0;
         defer _ = DestroyMenu(menu_handle);
         var point: a.Point = .{ .x = 0, .y = 0 };
         if (GetCursorPos(&point) == 0) return 0;
@@ -193,7 +194,7 @@ fn refreshFlags(previous: *const Notify, next: *const Notify) u32 {
     return flags;
 }
 
-fn buildMenu(s: cfg.Settings, paused: bool, display: bool, failed: bool, dialog_open: bool) H {
+fn buildMenu(s: cfg.Settings, paused: bool, display: bool, failed: bool, dialog_open: bool, available: ?[3]u16) H {
     const menu_handle = CreatePopupMenu() orelse return null;
     const lang = s.language;
     const t = status(s, paused, display, failed);
@@ -219,7 +220,15 @@ fn buildMenu(s: cfg.Settings, paused: bool, display: bool, failed: bool, dialog_
     _ = AppendMenuW(menu_handle, a.MF_SEPARATOR, 0, null);
     _ = AppendMenuW(menu_handle, a.MF_STRING, a.IDM_SETTINGS, l.get(lang, .MenuSettings).ptr);
     _ = AppendMenuW(menu_handle, a.MF_STRING, a.IDM_ABOUT, l.get(lang, .MenuAbout).ptr);
-    _ = AppendMenuW(menu_handle, a.MF_STRING, a.IDM_CHECK_UPDATES, l.get(lang, .MenuCheckUpdates).ptr);
+    var update_label: a.Text = .{};
+    if (available) |version| {
+        update_label.add(l.get(lang, .UpdateAvailable));
+        for (version, 0..) |part, i| {
+            if (i != 0) update_label.add(w("."));
+            update_label.number(part, 1);
+        }
+    } else update_label.add(l.get(lang, .MenuCheckUpdates));
+    _ = AppendMenuW(menu_handle, a.MF_STRING, a.IDM_CHECK_UPDATES, update_label.slice().ptr);
     _ = AppendMenuW(menu_handle, a.MF_SEPARATOR, 0, null);
     _ = AppendMenuW(menu_handle, a.MF_STRING, a.IDM_EXIT, l.get(lang, .MenuExit).ptr);
     return menu_handle;
@@ -245,7 +254,7 @@ test "native tray menu has all commands and checks only the selected active dura
     var settings: cfg.Settings = .{ .enabled = true, .language = .english, .timer = .{ .mode = .duration, .duration_minutes = 30 } };
     for ([_]bool{ true, false }) |active| {
         settings.enabled = active;
-        const menu_handle = buildMenu(settings, false, false, false, false) orelse return error.MenuCreationFailed;
+        const menu_handle = buildMenu(settings, false, false, false, false, null) orelse return error.MenuCreationFailed;
         defer _ = DestroyMenu(menu_handle);
         try std.testing.expectEqual(@as(i32, 10), GetMenuItemCount(menu_handle));
         try std.testing.expectEqual(@as(u32, 40001), GetMenuItemID(menu_handle, 2));
@@ -277,7 +286,7 @@ test "tray tooltip copy preserves termination and does not split a surrogate pai
 
 test "modal tray menu keeps only toggle and exit actions" {
     const settings: cfg.Settings = .{};
-    const menu_handle = buildMenu(settings, false, false, false, true) orelse return error.MenuCreationFailed;
+    const menu_handle = buildMenu(settings, false, false, false, true, null) orelse return error.MenuCreationFailed;
     defer _ = DestroyMenu(menu_handle);
     try std.testing.expectEqual(@as(i32, 5), GetMenuItemCount(menu_handle));
     try std.testing.expectEqual(@as(u32, 40001), GetMenuItemID(menu_handle, 2));
@@ -289,5 +298,27 @@ test "power failure is displayed instead of claiming enabled or disabled" {
         const settings: cfg.Settings = .{ .enabled = enabled, .language = .english, .virtual_key = 0x7e };
         const text = status(settings, false, true, true);
         try std.testing.expect(std.mem.eql(u16, text.slice(), l.get(.english, .StatusPowerFailure)));
+    }
+}
+
+test "verified offer keeps manual update command available without notification" {
+    const settings: cfg.Settings = .{ .language = .english };
+    const menu_handle = buildMenu(settings, false, false, false, false, .{ 3, 3, 6 }) orelse return error.MenuCreationFailed;
+    defer _ = DestroyMenu(menu_handle);
+    try std.testing.expectEqual(@as(u32, a.IDM_CHECK_UPDATES), GetMenuItemID(menu_handle, 7));
+    try std.testing.expectEqual(@as(u32, 0), GetMenuState(menu_handle, a.IDM_CHECK_UPDATES, 0) & 3);
+}
+
+test "verified version is visible in the actual native menu label" {
+    for ([_]?[3]u16{ null, .{ 3, 3, 6 } }) |version| {
+        const menu_handle = buildMenu(.{ .language = .english }, false, false, false, false, version) orelse return error.MenuCreationFailed;
+        defer _ = DestroyMenu(menu_handle);
+        var label: [128]u16 = @splat(0);
+        const count = GetMenuStringW(menu_handle, a.IDM_CHECK_UPDATES, &label, label.len, 0);
+        try std.testing.expect(count > 0);
+        var expected: a.Text = .{};
+        expected.add(l.get(.english, if (version != null) .UpdateAvailable else .MenuCheckUpdates));
+        if (version != null) expected.add(w("3.3.6"));
+        try std.testing.expectEqualSlices(u16, expected.slice(), label[0..@intCast(count)]);
     }
 }

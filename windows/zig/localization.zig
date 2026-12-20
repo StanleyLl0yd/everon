@@ -87,6 +87,12 @@ pub const StringID = enum {
     ErrorAutoStartChanged,
     ErrorAutoStartLength,
     StatusPowerFailure,
+    UpdateLast,
+    UpdateNext,
+    UpdateNever,
+    UpdateOff,
+    UpdateInProgress,
+    UpdateUnknown,
 };
 const names = [_][:0]const u16{ w("English"), w("Русский"), w("Français"), w("Deutsch"), w("Italiano"), w("Español") };
 const codes = [_][:0]const u16{ w("en"), w("ru"), w("fr"), w("de"), w("it"), w("es") };
@@ -176,6 +182,12 @@ const strings = blk: {
         .{ w("The startup registration changed externally. Reopen settings before editing it."), w("Запись автозапуска изменена извне. Откройте настройки повторно."), w("Le démarrage a changé en dehors d’Everon. Rouvrez les paramètres."), w("Der Autostart wurde extern geändert. Öffnen Sie die Einstellungen erneut."), w("L’avvio è stato modificato esternamente. Riaprire le impostazioni."), w("El inicio cambió externamente. Vuelva a abrir los ajustes.") },
         .{ w("Windows startup requires a command of at most 260 characters, including quotes. Move Everon to a shorter path."), w("Команда автозапуска Windows ограничена 260 символами с кавычками. Переместите Everon в более короткий путь."), w("La commande de démarrage Windows est limitée à 260 caractères, guillemets compris. Déplacez Everon vers un chemin plus court."), w("Der Windows-Autostartbefehl darf einschließlich Anführungszeichen maximal 260 Zeichen enthalten. Verwenden Sie einen kürzeren Pfad."), w("Il comando di avvio Windows è limitato a 260 caratteri, virgolette incluse. Usare un percorso più corto."), w("El comando de inicio de Windows admite hasta 260 caracteres, incluidas las comillas. Use una ruta más corta.") },
         .{ w("Power request failed; retry pending"), w("Ошибка запроса питания; ожидается повтор"), w("Échec de la demande d’alimentation ; nouvel essai prévu"), w("Energieanforderung fehlgeschlagen; neuer Versuch ausstehend"), w("Richiesta di alimentazione fallita; nuovo tentativo in attesa"), w("Falló la solicitud de energía; reintento pendiente") },
+        .{ w("Last check attempt: "), w("Последняя попытка: "), w("Dernière tentative : "), w("Letzter Prüfversuch: "), w("Ultimo tentativo: "), w("Último intento: ") },
+        .{ w("Next check while running: "), w("Следующая проверка при работе: "), w("Prochaine vérification si ouvert : "), w("Nächste Prüfung bei laufender App: "), w("Prossimo controllo se attivo: "), w("Próxima comprobación si está activo: ") },
+        .{ w("Never"), w("Никогда"), w("Jamais"), w("Nie"), w("Mai"), w("Nunca") },
+        .{ w("Off"), w("Выключено"), w("Désactivé"), w("Aus"), w("Disattivato"), w("Desactivado") },
+        .{ w("Checking"), w("Проверяется"), w("En cours"), w("Läuft"), w("In corso"), w("En curso") },
+        .{ w("Unknown"), w("Неизвестно"), w("Inconnu"), w("Unbekannt"), w("Sconosciuto"), w("Desconocido") },
     };
 };
 
