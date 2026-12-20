@@ -79,3 +79,22 @@ test "daily automatic checks repeat after completion but not before" {
     state.restore(now + day_ms + 20, now + day_ms + 21, 0);
     try std.testing.expect(!state.start(true, false, 0));
 }
+
+test "automatic reminders are bounded across sleep clock changes and manual checks" {
+    const now = day_ms * 100;
+    var state: Schedule = .{};
+    state.restore(now, now, 0);
+    try std.testing.expect(!state.start(true, false, day_ms - 1));
+    try std.testing.expect(state.start(true, false, day_ms));
+    try std.testing.expect(!state.complete(day_ms));
+    const later = now + 10 * day_ms;
+    const persisted = state.reconciledAttempt(later, day_ms + 100);
+    state.restore(persisted, later, 0);
+    try std.testing.expect(!state.start(true, false, day_ms - 101));
+    try std.testing.expect(!state.start(false, false, day_ms));
+    try std.testing.expect(state.start(false, true, day_ms));
+    try std.testing.expect(state.complete(day_ms));
+    try std.testing.expect(!state.start(true, false, day_ms + 1));
+    try std.testing.expect(state.start(true, false, day_ms * 3));
+    try std.testing.expect(!state.complete(day_ms * 3));
+}

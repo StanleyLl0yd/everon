@@ -217,12 +217,15 @@ pub const Settings = struct {
 // overwritten by accepting or cancelling a previously opened settings dialog.
 pub const UpdateHistory = struct {
     last_attempt_ms: u64 = 0,
+    actual_attempt_ms: u64 = 0,
     last_notified: u64 = 0,
     pub fn load(key_path: [*:0]const u16) UpdateHistory {
         const key = open(key_path) orelse return .{};
         defer _ = RegCloseKey(key);
+        const last = read(u64, key, w("LastUpdateAttemptMs"), rrf_qword) orelse 0;
         return .{
-            .last_attempt_ms = read(u64, key, w("LastUpdateAttemptMs"), rrf_qword) orelse 0,
+            .last_attempt_ms = last,
+            .actual_attempt_ms = read(u64, key, w("LastUpdateActualAttemptMs"), rrf_qword) orelse last,
             .last_notified = read(u64, key, w("LastUpdateNotified"), rrf_qword) orelse 0,
         };
     }
@@ -231,9 +234,28 @@ pub const UpdateHistory = struct {
         defer _ = RegCloseKey(key);
         const attempt = write(key, w("LastUpdateAttemptMs"), reg_qword, self.last_attempt_ms);
         const notified = write(key, w("LastUpdateNotified"), reg_qword, self.last_notified);
-        return attempt and notified;
+        const actual = write(key, w("LastUpdateActualAttemptMs"), reg_qword, self.actual_attempt_ms);
+        return attempt and notified and actual;
     }
 };
+
+pub const UpdateCache = [1410]u8;
+
+pub fn loadUpdateCache(key_path: [*:0]const u16) ?UpdateCache {
+    const key = open(key_path) orelse return null;
+    defer _ = RegCloseKey(key);
+    return read(UpdateCache, key, w("VerifiedUpdateOffer"), rrf_binary);
+}
+
+pub fn saveUpdateCache(key_path: [*:0]const u16, cache: ?UpdateCache) void {
+    const key = create(key_path) orelse return;
+    defer _ = RegCloseKey(key);
+    if (cache) |value| {
+        _ = write(key, w("VerifiedUpdateOffer"), reg_binary, value);
+    } else {
+        _ = RegDeleteValueW(key, w("VerifiedUpdateOffer"));
+    }
+}
 
 pub fn validPeriod(value: u32) bool {
     return value >= 1 and value <= 86400;

@@ -246,13 +246,30 @@ const App = struct {
     available_version: ?manifest.Version = null,
     update_thread: H = null,
     installing: bool = false,
+    fn updateStatus(self: *App) dialogs.UpdateStatus {
+        return .{
+            .last = self.update_history.actual_attempt_ms,
+            .next = tm.utcNow() / 10000 +| self.update_schedule.remaining(tm.tickNow()),
+            .automatic = self.settings.auto_update,
+            .checking = self.update_schedule.running,
+        };
+    }
     fn armUpdateCheck(self: *App) void {
+        dialogs.refreshUpdateStatus(self.updateStatus());
         self.cancel(update_timer);
         if (!self.settings.auto_update or self.update_schedule.running or self.closing or self.installing) return;
         _ = self.set(update_timer, @intCast(@max(1, self.update_schedule.remaining(tm.tickNow()))));
     }
     fn restoreUpdates(self: *App) void {
         self.update_history = cfg.UpdateHistory.load(cfg.path);
+        if (cfg.loadUpdateCache(cfg.path)) |bytes| {
+            const cached = update.Offer.decode(&bytes);
+            if (cached.authenticate(manifest.parseVersion(l.version) catch unreachable)) |verified| {
+                self.available_version = verified.version;
+            } else |_| {
+                cfg.saveUpdateCache(cfg.path, null);
+            }
+        }
         const now = tm.utcNow() / 10000;
         self.update_schedule.restore(self.update_history.last_attempt_ms, now, tm.tickNow());
         if (self.update_history.last_attempt_ms > now) {
@@ -277,7 +294,9 @@ const App = struct {
         }
         self.cancel(update_timer);
         self.update_history.last_attempt_ms = tm.utcNow() / 10000;
+        self.update_history.actual_attempt_ms = self.update_history.last_attempt_ms;
         _ = self.update_history.save(cfg.path);
+        dialogs.refreshUpdateStatus(self.updateStatus());
         update_result = .failure;
         self.update_thread = CreateThread(null, 0, updateWorker, self.hwnd, 0, null);
         if (self.update_thread == null) {
@@ -303,6 +322,7 @@ const App = struct {
         var text: a.Text = .{};
         var offer: ?update.Offer = null;
         self.available_version = null;
+        cfg.saveUpdateCache(cfg.path, null);
         switch (result) {
             .failure => if (manual) {
                 text.add(l.get(self.settings.language, .UpdateFailed));
@@ -319,6 +339,7 @@ const App = struct {
                 };
                 const code = versionCode(available.version);
                 self.available_version = available.version;
+                cfg.saveUpdateCache(cfg.path, signed_offer.encode());
                 if (manual or self.settings.auto_update) {
                     text.add(l.get(self.settings.language, .UpdateAvailable));
                     appendVersion(&text, available.version);
@@ -555,7 +576,7 @@ const App = struct {
         const original = self.settings;
         var staged = original;
         self.modal = true;
-        const accepted = dialogs.showSettings(self.instance, self.hwnd, &staged);
+        const accepted = dialogs.showSettings(self.instance, self.hwnd, &staged, self.updateStatus());
         if (self.finishDialog() or !accepted) return;
         // A nested modal message loop can expire or toggle the live timer.
         const changed_timer = original.timer.mode != staged.timer.mode or original.timer.duration_minutes != staged.timer.duration_minutes or original.timer.until_time.hour != staged.timer.until_time.hour or original.timer.until_time.minute != staged.timer.until_time.minute;

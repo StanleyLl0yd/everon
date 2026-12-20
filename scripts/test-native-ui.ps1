@@ -445,10 +445,12 @@ function Test-LanguageAutoStart($process, [IntPtr]$window, [string]$exe) {
     $dialog = Open-OwnedSettings $process $window
     $labels = @('Language:','Язык:','Langue:','Sprache:','Lingua:','Idioma:')
     $updateLabels = @('Check for updates daily','Проверять обновления раз в сутки','Rechercher les mises à jour chaque jour','Täglich nach Updates suchen','Cerca aggiornamenti ogni giorno','Buscar actualizaciones a diario')
+    $nextLabels = @('Next check while running: Off','Следующая проверка при работе: Выключено','Prochaine vérification si ouvert : Désactivé','Nächste Prüfung bei laufender App: Aus','Prossimo controllo se attivo: Disattivato','Próxima comprobación si está activo: Desactivado')
     for ($i=0; $i -lt $labels.Count; $i++) {
         Assert-Language $process $dialog $i $labels[$i]
         if ([EveronRuntimeProbe]::ReadText($dialog,1036,$process.Id) -cne $updateLabels[$i] -or
-            [EveronRuntimeProbe]::Checked($dialog,1036,$process.Id)) { throw "Incorrect localized update opt-out: $i" }
+            [EveronRuntimeProbe]::Checked($dialog,1036,$process.Id) -or
+            [EveronRuntimeProbe]::ReadText($dialog,1038,$process.Id) -cne $nextLabels[$i]) { throw "Incorrect localized update opt-out: $i" }
     }
     if (-not [EveronRuntimeProbe]::SetChecked($dialog,1036,$process.Id,$true) -or
         -not [EveronRuntimeProbe]::Checked($dialog,1036,$process.Id)) { throw 'Cannot stage update opt-in' }

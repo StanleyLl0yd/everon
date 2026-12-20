@@ -7,6 +7,10 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## 3.3.5
+
+- Windows: repeat daily update reminders for a still-available signed version, show the verified offer in the tray even if notification delivery is missed, and display last/next local check times in settings. The existing explicit signed installation and rollback flow is unchanged.
+
 ## 3.3.4
 
 - Correct Windows autostart path recognition after signed self-update, including equivalent extended local paths. Preserve enabled and disabled Run registration across replacement and rollback; distinguish other-path, unavailable and oversized registrations without silently rewriting them. Registration alone does not guarantee actual sign-in startup.

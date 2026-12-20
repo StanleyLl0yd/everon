@@ -30,6 +30,7 @@ extern "user32" fn CreatePopupMenu() callconv(.c) H;
 extern "user32" fn DestroyMenu(H) callconv(.c) i32;
 extern "user32" fn GetMenuItemCount(H) callconv(.c) i32;
 extern "user32" fn GetMenuItemID(H, i32) callconv(.c) u32;
+extern "user32" fn GetMenuStringW(H, u32, [*]u16, i32, u32) callconv(.c) i32;
 extern "user32" fn GetSubMenu(H, i32) callconv(.c) H;
 extern "user32" fn GetMenuState(H, u32, u32) callconv(.c) u32;
 extern "user32" fn AppendMenuW(H, u32, usize, ?a.Wide) callconv(.c) i32;
@@ -306,4 +307,18 @@ test "verified offer keeps manual update command available without notification"
     defer _ = DestroyMenu(menu_handle);
     try std.testing.expectEqual(@as(u32, a.IDM_CHECK_UPDATES), GetMenuItemID(menu_handle, 7));
     try std.testing.expectEqual(@as(u32, 0), GetMenuState(menu_handle, a.IDM_CHECK_UPDATES, 0) & 3);
+}
+
+test "verified version is visible in the actual native menu label" {
+    for ([_]?[3]u16{ null, .{ 3, 3, 6 } }) |version| {
+        const menu_handle = buildMenu(.{ .language = .english }, false, false, false, false, version) orelse return error.MenuCreationFailed;
+        defer _ = DestroyMenu(menu_handle);
+        var label: [128]u16 = @splat(0);
+        const count = GetMenuStringW(menu_handle, a.IDM_CHECK_UPDATES, &label, label.len, 0);
+        try std.testing.expect(count > 0);
+        var expected: a.Text = .{};
+        expected.add(l.get(.english, if (version != null) .UpdateAvailable else .MenuCheckUpdates));
+        if (version != null) expected.add(w("3.3.6"));
+        try std.testing.expectEqualSlices(u16, expected.slice(), label[0..@intCast(count)]);
+    }
 }
