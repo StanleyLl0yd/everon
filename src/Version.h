@@ -2,7 +2,7 @@
 
 #define VER_MAJOR 3
 #define VER_MINOR 3
-#define VER_PATCH 5
+#define VER_PATCH 6
 #define VER_BUILD 0
 
 #define EVERON_STRINGIZE_INNER(value) #value
