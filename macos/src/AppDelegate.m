@@ -31,6 +31,10 @@ static NSString *const EveronPrivacyURL = @"https://stanleyll0yd.github.io/apps/
 @property(nonatomic, strong) NSTimer *updateTimer;
 @property(nonatomic, strong) EveronUpdateSchedule *updateSchedule;
 @property(nonatomic, copy) NSString *pendingUpdateMessage;
+@property(nonatomic, copy) NSString *availableUpdateVersion;
+@property(nonatomic, strong) NSMenuItem *updateMenuItem;
+@property(nonatomic) BOOL pendingUpdateManual;
+@property(nonatomic) BOOL reviewingUpdate;
 @property(nonatomic, copy) NSDictionary<NSString *, id> *pendingUpdateOffer;
 @property(nonatomic) BOOL installingUpdate;
 @property(nonatomic, strong) NSTimer *keyPressTimer;
@@ -45,6 +49,7 @@ static NSString *const EveronPrivacyURL = @"https://stanleyll0yd.github.io/apps/
 @property(nonatomic, strong) NSImage *activeImage;
 @property(nonatomic, strong) NSImage *inactiveImage;
 - (void)powerChanged:(NSNotification *)notification;
+- (NSString *)updateMenuTitle;
 @end
 
 static void PowerSourceChanged(void *context) {
@@ -59,7 +64,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
 - (void)armUpdateCheck {
     [self.updateTimer invalidate];
     self.updateTimer = nil;
-    if (!self.updateSchedule || self.updateSchedule.running || self.sleeping || self.installingUpdate ||
+    if (!self.updateSchedule || self.updateSchedule.running || self.sleeping || self.installingUpdate || self.reviewingUpdate ||
         ![NSUserDefaults.standardUserDefaults boolForKey:@"AutoUpdateCheck"]) return;
     NSTimeInterval delay = fmax(0.01, [self.updateSchedule remainingAt:updateTickMs()] / 1000.0);
     self.updateTimer = [NSTimer timerWithTimeInterval:delay target:self selector:@selector(dailyUpdateCheck:) userInfo:nil repeats:NO];
@@ -84,7 +89,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     [self startUpdateCheck:YES];
 }
 - (void)startUpdateCheck:(BOOL)manual {
-    if (self.installingUpdate) return;
+    if (self.installingUpdate || self.reviewingUpdate) return;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if (![self.updateSchedule startAutomatic:[defaults boolForKey:@"AutoUpdateCheck"] manual:manual tick:updateTickMs()]) {
         [self armUpdateCheck];
@@ -102,8 +107,12 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
         [defaults setObject:@(updateWallMs()) forKey:@"LastUpdateAttemptMs"];
         [owner armUpdateCheck];
         NSString *version = manifest[@"version"];
-        NSString *notified = [defaults stringForKey:@"LastUpdateNotified"];
-        if (version && (show || ([defaults boolForKey:@"AutoUpdateCheck"] && (!notified || EveronVersionNewer(version, notified))))) {
+        owner.availableUpdateVersion = version;
+        owner.updateMenuItem.title = [owner updateMenuTitle];
+        owner.pendingUpdateManual = show;
+        owner.pendingUpdateMessage = nil;
+        owner.pendingUpdateOffer = nil;
+        if (version && (show || [defaults boolForKey:@"AutoUpdateCheck"])) {
             owner.pendingUpdateOffer = manifest;
             owner.pendingUpdateMessage = [[Localization string:@"update_available"] stringByAppendingString:version];
         } else if (show) {
@@ -115,12 +124,17 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
 }
 - (void)flushPendingUpdate {
     if (self.dialogOpen || self.sleeping || self.installingUpdate || !self.pendingUpdateMessage) return;
+    BOOL manual = self.pendingUpdateManual;
     NSDictionary *offer = self.pendingUpdateOffer;
     NSString *version = offer[@"version"];
     NSString *message = self.pendingUpdateMessage;
     self.pendingUpdateMessage = nil;
     self.pendingUpdateOffer = nil;
+    if (!manual && ![NSUserDefaults.standardUserDefaults boolForKey:@"AutoUpdateCheck"]) return;
     self.dialogOpen = YES;
+    self.reviewingUpdate = YES;
+    [self.updateTimer invalidate];
+    self.updateTimer = nil;
     @try {
         NSAlert *alert = [NSAlert new];
         alert.icon = NSApp.applicationIconImage;
@@ -133,15 +147,26 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
             [alert addButtonWithTitle:[Localization string:@"update_download"]];
             [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
             [alert addButtonWithTitle:[Localization string:@"update_release_page"]];
-            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-            NSString *notified = [defaults stringForKey:@"LastUpdateNotified"];
-            if (!notified || EveronVersionNewer(version,notified)) [defaults setObject:version forKey:@"LastUpdateNotified"];
+            alert.buttons[0].keyEquivalent = @"";
+            alert.buttons[1].keyEquivalent = @"\033";
+            [NSUserDefaults.standardUserDefaults setObject:version forKey:@"LastUpdateNotified"];
         } else [alert addButtonWithTitle:[Localization string:@"common_ok"]];
-        [NSApp activateIgnoringOtherApps:YES];
+        if (manual) [NSApp activateIgnoringOtherApps:YES];
         NSModalResponse response = [alert runModal];
         if (version && response == NSAlertThirdButtonReturn) [self openUpdateRelease:version];
         if (version && response == NSAlertFirstButtonReturn) [self downloadUpdate:offer];
-    } @finally { self.dialogOpen = NO; [self flushPendingUpdate]; }
+    } @finally {
+        self.reviewingUpdate = NO;
+        self.dialogOpen = NO;
+        uint64_t tick = updateTickMs();
+        if ([self.updateSchedule remainingAt:tick] == 0) {
+            uint64_t now = updateWallMs();
+            [self.updateSchedule restoreLast:now now:now tick:tick];
+            [NSUserDefaults.standardUserDefaults setObject:@(now) forKey:@"LastUpdateAttemptMs"];
+        }
+        [self armUpdateCheck];
+        [self flushPendingUpdate];
+    }
 }
 
 - (void)openUpdateRelease:(NSString *)version {
@@ -360,6 +385,11 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     [self.powerManager setEnabled:NO keepDisplayAwake:NO error:NULL];
 }
 
+- (NSString *)updateMenuTitle {
+    if (self.availableUpdateVersion) return [[Localization string:@"update_available"] stringByAppendingString:self.availableUpdateVersion];
+    return [Localization string:@"menu_updates"];
+}
+
 - (void)rebuildMenu {
     NSMenu *menu = [NSMenu new];
     self.statusMenuItem = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
@@ -409,7 +439,8 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
                                             keyEquivalent:@""];
     about.target = self;
     [menu addItem:about];
-    NSMenuItem *updates = [[NSMenuItem alloc] initWithTitle:[Localization string:@"menu_updates"] action:@selector(checkForUpdates:) keyEquivalent:@""];
+    NSMenuItem *updates = [[NSMenuItem alloc] initWithTitle:[self updateMenuTitle] action:@selector(checkForUpdates:) keyEquivalent:@""];
+    self.updateMenuItem = updates;
     updates.target = self;
     [menu addItem:updates];
     [menu addItem:NSMenuItem.separatorItem];

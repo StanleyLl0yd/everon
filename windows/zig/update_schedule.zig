@@ -39,6 +39,12 @@ pub const Schedule = struct {
         self.due_tick = tick +| day_ms;
         return show_result;
     }
+    // Do not immediately reopen a review dismissed after its original deadline.
+    pub fn deferOverdueReview(self: *Schedule, tick: u64) bool {
+        if (self.running or self.remaining(tick) != 0) return false;
+        self.due_tick = tick +| day_ms;
+        return true;
+    }
     // When the wall clock changes, persist the equivalent last-attempt time.
     // The in-process deadline is unaffected.
     pub fn reconciledAttempt(self: Schedule, now: u64, tick: u64) u64 {
@@ -97,4 +103,15 @@ test "automatic reminders are bounded across sleep clock changes and manual chec
     try std.testing.expect(!state.start(true, false, day_ms + 1));
     try std.testing.expect(state.start(true, false, day_ms * 3));
     try std.testing.expect(!state.complete(day_ms * 3));
+}
+
+test "long open review defers only an overdue reminder" {
+    var state: Schedule = .{};
+    try std.testing.expect(state.start(true, false, 1));
+    try std.testing.expect(!state.deferOverdueReview(day_ms + 1));
+    try std.testing.expect(!state.complete(10));
+    try std.testing.expect(!state.deferOverdueReview(day_ms + 9));
+    try std.testing.expect(state.deferOverdueReview(day_ms + 10));
+    try std.testing.expect(!state.start(true, false, day_ms + 11));
+    try std.testing.expect(state.start(true, false, day_ms * 2 + 10));
 }

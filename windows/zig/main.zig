@@ -35,6 +35,7 @@ extern "kernel32" fn Sleep(u32) callconv(.c) void;
 extern "kernel32" fn CreateThread(?*anyopaque, usize, *const fn (?*anyopaque) callconv(.c) u32, ?*anyopaque, u32, ?*u32) callconv(.c) H;
 extern "kernel32" fn WaitForSingleObject(H, u32) callconv(.c) u32;
 extern "shell32" fn SetCurrentProcessExplicitAppUserModelID(a.Wide) callconv(.c) i32;
+extern "shell32" fn SHQueryUserNotificationState(*i32) callconv(.c) i32;
 extern "comctl32" fn InitCommonControlsEx(*const Controls) callconv(.c) i32;
 extern "user32" fn RegisterClassW(*const WndClass) callconv(.c) u16;
 extern "user32" fn RegisterWindowMessageW(a.Wide) callconv(.c) u32;
@@ -101,6 +102,14 @@ fn updateWorker(hwnd: ?*anyopaque) callconv(.c) u32 {
         .failure;
     _ = PostMessageW(hwnd, update_done, 0, 0);
     return 0;
+}
+const UpdatePresentation = enum { silent, shell, dialog };
+const quns_accepts_notifications = 5;
+const tdf_allow_dialog_cancellation = 0x0008;
+fn updatePresentation(manual: bool, busy: bool, query_result: i32, notification_state: i32) UpdatePresentation {
+    if (manual) return if (busy) .shell else .dialog;
+    if (query_result != 0 or notification_state != quns_accepts_notifications) return .silent;
+    return if (busy) .shell else .dialog;
 }
 fn versionCode(version: manifest.Version) u64 {
     return (@as(u64, version[0]) << 32) | (@as(u64, version[1]) << 16) | version[2];
@@ -349,15 +358,15 @@ const App = struct {
         _ = self.update_history.save(cfg.path);
         self.armUpdateCheck();
         if (text.len == 0 or self.closing) return;
-        if (!manual or self.modal or self.menu_open) {
-            const attempted = self.tray.added;
-            self.tray.notify(self.settings.language, text.slice(), false);
-            // Shell invocation is not a delivery receipt.
-            if (attempted and self.available_version != null) {
-                self.update_history.last_notified = versionCode(self.available_version.?);
-                _ = self.update_history.save(cfg.path);
-            }
-            return;
+        var notification_state: i32 = 0;
+        const query_result = if (manual) 0 else SHQueryUserNotificationState(&notification_state);
+        switch (updatePresentation(manual, self.modal or self.menu_open, query_result, notification_state)) {
+            .silent => return, // The authenticated tray entry remains available.
+            .shell => {
+                self.notifyUpdateResult(&text);
+                return;
+            },
+            .dialog => {},
         }
         self.modal = true;
         if (offer) |signed_offer| {
@@ -368,6 +377,15 @@ const App = struct {
             _ = self.finishDialog();
         }
     }
+    fn notifyUpdateResult(self: *App, text: *const a.Text) void {
+        const attempted = self.tray.added;
+        self.tray.notify(self.settings.language, text.slice(), false);
+        // Shell invocation is not a delivery receipt.
+        if (attempted and self.available_version != null) {
+            self.update_history.last_notified = versionCode(self.available_version.?);
+            _ = self.update_history.save(cfg.path);
+        }
+    }
     fn reviewUpdate(self: *App, text: *const a.Text, offer: update.Offer) void {
         const current = manifest.parseVersion(l.version) catch unreachable;
         const verified = offer.authenticate(current) catch return;
@@ -376,11 +394,20 @@ const App = struct {
         self.cancel(update_timer);
         defer {
             self.installing = false;
-            if (!self.closing) self.armUpdateCheck();
+            if (!self.closing) {
+                // A review left open past its deadline must not reopen immediately.
+                const tick = tm.tickNow();
+                if (self.update_schedule.deferOverdueReview(tick)) {
+                    self.update_history.last_attempt_ms = tm.utcNow() / 10000;
+                    _ = self.update_history.save(cfg.path);
+                }
+                self.armUpdateCheck();
+            }
         }
         const buttons = [_]TaskDialogButton{
             .{ .id = 100, .text = l.get(lang, .UpdateDownload).ptr },
             .{ .id = 101, .text = l.get(lang, .UpdateReleasePage).ptr },
+            .{ .id = a.IDCANCEL, .text = l.get(lang, .UpdateLater).ptr },
         };
         const platform: manifest.Platform = switch (@import("builtin").cpu.arch) {
             .x86_64 => .windows_x64,
@@ -394,9 +421,13 @@ const App = struct {
         detail.add(w("\n"));
         detail.number((verified.assets[@backingInt(platform)].size + 1023) / 1024, 1);
         detail.add(w(" KiB"));
-        const config: TaskDialog = .{ .parent = self.hwnd, .common = a.TDCBF_CANCEL_BUTTON, .title = w("Everon"), .instruction = text.slice().ptr, .content = detail.slice().ptr, .button_count = buttons.len, .buttons = &buttons, .default_button = a.IDCANCEL };
+        const config: TaskDialog = .{ .parent = self.hwnd, .flags = tdf_allow_dialog_cancellation, .title = w("Everon"), .instruction = text.slice().ptr, .content = detail.slice().ptr, .button_count = buttons.len, .buttons = &buttons, .default_button = a.IDCANCEL };
         var selected: i32 = a.IDCANCEL;
-        if (TaskDialogIndirect(&config, &selected, null, null) < 0 or self.closing) return;
+        if (TaskDialogIndirect(&config, &selected, null, null) < 0) {
+            if (!self.closing) self.notifyUpdateResult(text);
+            return;
+        }
+        if (self.closing) return;
         if (selected == 101) {
             self.openRelease(verified.version);
             return;
@@ -856,4 +887,16 @@ test "native task dialog ABI is packed exactly as Windows SDK" {
     try std.testing.expectEqual(@as(usize, 160), @sizeOf(TaskDialog));
     try std.testing.expectEqual(@as(usize, 4), @offsetOf(TaskDialog, "parent"));
     try std.testing.expectEqual(@as(usize, 140), @offsetOf(TaskDialog, "callback"));
+}
+
+test "automatic update presentation respects desktop and existing UI" {
+    try std.testing.expectEqual(UpdatePresentation.dialog, updatePresentation(false, false, 0, 5));
+    try std.testing.expectEqual(UpdatePresentation.shell, updatePresentation(false, true, 0, 5));
+    for ([_]i32{ 0, 1, 2, 3, 4, 6, 7, 8 }) |state| {
+        try std.testing.expectEqual(UpdatePresentation.silent, updatePresentation(false, false, 0, state));
+        try std.testing.expectEqual(UpdatePresentation.silent, updatePresentation(false, true, 0, state));
+    }
+    try std.testing.expectEqual(UpdatePresentation.silent, updatePresentation(false, false, -1, 5));
+    try std.testing.expectEqual(UpdatePresentation.dialog, updatePresentation(true, false, -1, 1));
+    try std.testing.expectEqual(UpdatePresentation.shell, updatePresentation(true, true, -1, 1));
 }
