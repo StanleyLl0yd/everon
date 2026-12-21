@@ -7,6 +7,11 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## 3.3.6
+
+- Windows: show a persistent native review for verified automatic updates when the desktop permits it, with a safe Later action and tray fallback.
+- macOS: repeat native update reminders at daily checks and retain the available version in the menu without forced activation. Neither platform immediately repeats an overdue review after dismissal.
+
 ## 3.3.5
 
 - Windows: repeat daily update reminders for a still-available signed version, show the verified offer in the tray even if notification delivery is missed, and display last/next local check times in settings. The existing explicit signed installation and rollback flow is unchanged.
