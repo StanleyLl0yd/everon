@@ -419,13 +419,17 @@ test "persisted fields and runtime-only deadline have separate dirty state" {
     try std.testing.expect(!validPeriod(0) and !validPeriod(86401));
 }
 
-test "settings round trip and corrupted data" {
+fn testProfilePath(comptime name: []const u8, wide: *[96]u16) ![:0]const u16 {
     var ascii: [96]u8 = undefined;
-    const key_name = try std.fmt.bufPrint(&ascii, "Software\\Everon\\Tests\\Zig-{d}", .{GetCurrentProcessId()});
-    var wide: [96]u16 = undefined;
+    const key_name = try std.fmt.bufPrint(&ascii, "Software\\Everon\\Tests\\" ++ name ++ "-{d}", .{GetCurrentProcessId()});
     for (key_name, 0..) |c, i| wide[i] = c;
     wide[key_name.len] = 0;
-    const test_path = wide[0..key_name.len :0];
+    return wide[0..key_name.len :0];
+}
+
+test "settings round trip and corrupted data" {
+    var wide: [96]u16 = undefined;
+    const test_path = try testProfilePath("Zig", &wide);
     _ = RegDeleteTreeW(hkcu, test_path.ptr);
     defer _ = RegDeleteTreeW(hkcu, test_path.ptr);
     var settings = Settings.defaults();
@@ -558,12 +562,8 @@ test "each profile write failure leaves the old record or disabled state" {
             return writeProfileValue(key, name, kind, value);
         }
     };
-    var ascii: [96]u8 = undefined;
-    const key_name = try std.fmt.bufPrint(&ascii, "Software\\Everon\\Tests\\WriteFault-{d}", .{GetCurrentProcessId()});
     var wide: [96]u16 = undefined;
-    for (key_name, 0..) |c, i| wide[i] = c;
-    wide[key_name.len] = 0;
-    const test_path = wide[0..key_name.len :0];
+    const test_path = try testProfilePath("WriteFault", &wide);
     _ = RegDeleteTreeW(hkcu, test_path.ptr);
     defer _ = RegDeleteTreeW(hkcu, test_path.ptr);
     var original = Settings.defaults();

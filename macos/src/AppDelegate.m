@@ -59,11 +59,24 @@ static void PowerSourceChanged(void *context) {
 static uint64_t updateWallMs(void) { return (uint64_t)fmax(0.0, NSDate.date.timeIntervalSince1970 * 1000.0); }
 static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuousNow() * 1000.0); }
 
+static NSAlert *settingsAlert(NSString *titleKey) {
+    NSAlert *alert = [NSAlert new];
+    alert.icon = NSApp.applicationIconImage;
+    alert.messageText = [Localization string:titleKey];
+    [alert addButtonWithTitle:[Localization string:@"common_ok"]];
+    [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
+    return alert;
+}
+
 @implementation AppDelegate
 
-- (void)armUpdateCheck {
+- (void)cancelUpdateTimer {
     [self.updateTimer invalidate];
     self.updateTimer = nil;
+}
+
+- (void)armUpdateCheck {
+    [self cancelUpdateTimer];
     if (!self.updateSchedule || self.updateSchedule.running || self.sleeping || self.installingUpdate || self.reviewingUpdate ||
         ![NSUserDefaults.standardUserDefaults boolForKey:@"AutoUpdateCheck"]) return;
     NSTimeInterval delay = fmax(0.01, [self.updateSchedule remainingAt:updateTickMs()] / 1000.0);
@@ -73,8 +86,8 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
 - (void)restoreUpdates {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     uint64_t now = updateWallMs();
-    uint64_t last = [[defaults objectForKey:@"LastUpdateAttemptMs"] isKindOfClass:NSNumber.class] ?
-        [[defaults objectForKey:@"LastUpdateAttemptMs"] unsignedLongLongValue] : 0;
+    id attempt = [defaults objectForKey:@"LastUpdateAttemptMs"];
+    uint64_t last = [attempt isKindOfClass:NSNumber.class] ? [attempt unsignedLongLongValue] : 0;
     self.updateSchedule = [EveronUpdateSchedule new];
     [self.updateSchedule restoreLast:last now:now tick:updateTickMs()];
     if (last > now) [defaults setObject:@(now) forKey:@"LastUpdateAttemptMs"];
@@ -95,8 +108,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
         [self armUpdateCheck];
         return;
     }
-    [self.updateTimer invalidate];
-    self.updateTimer = nil;
+    [self cancelUpdateTimer];
     [defaults setObject:@(updateWallMs()) forKey:@"LastUpdateAttemptMs"];
     NSString *current = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     __weak AppDelegate *weakSelf = self;
@@ -133,8 +145,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     if (!manual && ![NSUserDefaults.standardUserDefaults boolForKey:@"AutoUpdateCheck"]) return;
     self.dialogOpen = YES;
     self.reviewingUpdate = YES;
-    [self.updateTimer invalidate];
-    self.updateTimer = nil;
+    [self cancelUpdateTimer];
     @try {
         NSAlert *alert = [NSAlert new];
         alert.icon = NSApp.applicationIconImage;
@@ -201,8 +212,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     NSString *version = offer[@"version"];
     if (self.installingUpdate || !version) return;
     self.installingUpdate = YES;
-    [self.updateTimer invalidate];
-    self.updateTimer = nil;
+    [self cancelUpdateTimer];
     @try {
         NSAlert *progress = [self updateProgress:[Localization string:@"update_downloading"] cancel:YES];
         __block BOOL done = NO, cancelled = NO;
@@ -492,12 +502,11 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     return EveronRemaining(self.timerEnd, self.durationDeadline, NSDate.date, EveronContinuousNow());
 }
 
-- (void)startConfiguredTimer {
+- (void)restartAndPersistTimer {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     self.timerEnd = nil;
     self.durationDeadline = 0;
-    if (!self.enabled) return;
-    NSInteger mode = [defaults integerForKey:@"TimerMode"];
+    NSInteger mode = self.enabled ? [defaults integerForKey:@"TimerMode"] : EveronIndefinite;
     if (mode == EveronDuration) {
         NSTimeInterval seconds = [defaults integerForKey:@"TimerDuration"] * 60.0;
         self.durationDeadline = EveronContinuousNow() + seconds;
@@ -507,12 +516,12 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
             [defaults integerForKey:@"TimerHour"], [defaults integerForKey:@"TimerMinute"]);
         if (!self.timerEnd) self.enabled = NO;
     }
+    [self persistState];
 }
 
 - (void)setEnabledAndRestartTimer:(BOOL)enabled {
     self.enabled = enabled;
-    [self startConfiguredTimer];
-    [self persistState];
+    [self restartAndPersistTimer];
     [self refreshRuntime];
     [self rebuildMenu];
     if (!self.powerFailed) [self notify:[Localization string:self.enabled ? @"notification_enabled" : @"notification_disabled"]];
@@ -523,8 +532,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     BOOL expired = self.enabled && self.timerEnd && [self remaining] <= 0;
     if (expired) {
         self.enabled = NO;
-        [self startConfiguredTimer];
-        [self persistState];
+        [self restartAndPersistTimer];
     }
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     CFTypeRef info = IOPSCopyPowerSourcesInfo();
@@ -541,8 +549,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     if (failed) {
         self.enabled = NO;
         self.paused = NO;
-        [self startConfiguredTimer];
-        [self persistState];
+        [self restartAndPersistTimer];
     }
     [self updateKeyPressTimer];
     [self.tickTimer invalidate];
@@ -586,8 +593,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
 - (void)willSleep:(NSNotification *)notification {
     (void)notification;
     self.sleeping = YES;
-    [self.updateTimer invalidate];
-    self.updateTimer = nil;
+    [self cancelUpdateTimer];
     [self.keyPressTimer invalidate];
     self.keyPressTimer = nil;
     [self.tickTimer invalidate];
@@ -628,12 +634,8 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     if (self.dialogOpen) return;
     self.dialogOpen = YES;
     @try {
-    NSAlert *alert = [NSAlert new];
-    alert.icon = NSApp.applicationIconImage;
-    alert.messageText = [Localization string:@"custom_title"];
+    NSAlert *alert = settingsAlert(@"custom_title");
     alert.informativeText = [Localization string:@"custom_prompt"];
-    [alert addButtonWithTitle:[Localization string:@"common_ok"]];
-    [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
 
     NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 160, 24)];
     field.stringValue = @"60";
@@ -657,11 +659,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     if (self.dialogOpen) return;
     self.dialogOpen = YES;
     @try {
-    NSAlert *alert = [NSAlert new];
-    alert.icon = NSApp.applicationIconImage;
-    alert.messageText = [Localization string:@"until_title"];
-    [alert addButtonWithTitle:[Localization string:@"common_ok"]];
-    [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
+    NSAlert *alert = settingsAlert(@"until_title");
 
     NSDatePicker *picker = [[NSDatePicker alloc] initWithFrame:NSMakeRect(0, 0, 180, 28)];
     picker.datePickerStyle = NSDatePickerStyleTextFieldAndStepper;
@@ -748,11 +746,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     self.dialogOpen = YES;
     @try {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    NSAlert *alert = [NSAlert new];
-    alert.icon = NSApp.applicationIconImage;
-    alert.messageText = [Localization string:@"settings_title"];
-    [alert addButtonWithTitle:[Localization string:@"common_ok"]];
-    [alert addButtonWithTitle:[Localization string:@"common_cancel"]];
+    NSAlert *alert = settingsAlert(@"settings_title");
 
     NSButton *display = [NSButton checkboxWithTitle:[Localization string:@"settings_keep_display"] target:nil action:nil];
     display.state = [defaults boolForKey:@"KeepDisplayAwake"] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -870,7 +864,7 @@ static uint64_t updateTickMs(void) { return (uint64_t)fmax(0.0, EveronContinuous
     [defaults setInteger:time.minute forKey:@"TimerMinute"];
     [defaults setBool:saver.state == NSControlStateValueOn forKey:@"RespectBatterySaver"];
     [defaults setBool:battery.state == NSControlStateValueOn forKey:@"AllowDisplayOnBattery"];
-    if (timerChanged) { [self startConfiguredTimer]; [self persistState]; }
+    if (timerChanged) [self restartAndPersistTimer];
 
     [defaults setBool:display.state == NSControlStateValueOn forKey:@"KeepDisplayAwake"];
     [defaults setBool:notifications.state == NSControlStateValueOn forKey:@"NotifyOnToggle"];

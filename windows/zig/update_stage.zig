@@ -378,9 +378,7 @@ fn prepareFiles(stage: *Stage, offer: *const update.Offer, payload: []const u8, 
     try writeExclusive(&signature, &offer.signature, digest(&offer.signature));
 }
 
-test "private stage exclusive files verify readback and reject overwrite" {
-    const token = try currentToken();
-    defer _ = CloseHandle(token);
+fn openTestParent() !H {
     var temp: Path = .{};
     const n = GetTempPathW(temp.data.len, &temp.data);
     if (n == 0 or n >= temp.data.len) return error.InvalidPath;
@@ -389,9 +387,15 @@ test "private stage exclusive files verify readback and reject overwrite" {
         temp.len -= 1;
         temp.data[temp.len] = 0;
     }
-    // Normalize the fixture parent using the same final-path API as staging.
     const handle = CreateFileW(temp.slice().ptr, 0x80, 7, null, 3, 0x02000000, null);
     if (handle == invalid_handle or handle == null) return error.InvalidPath;
+    return handle;
+}
+
+test "private stage exclusive files verify readback and reject overwrite" {
+    const token = try currentToken();
+    defer _ = CloseHandle(token);
+    const handle = try openTestParent();
     defer _ = CloseHandle(handle);
     const parent = try canonicalHandlePath(handle);
     const root = try createPrivateRoot(&parent, token);
@@ -417,16 +421,7 @@ test "private stage exclusive files verify readback and reject overwrite" {
 test "native replacement keeps backup and rollback restores exact original bytes" {
     const token = try currentToken();
     defer _ = CloseHandle(token);
-    var temp: Path = .{};
-    const n = GetTempPathW(temp.data.len, &temp.data);
-    if (n == 0 or n >= temp.data.len) return error.InvalidPath;
-    temp.len = n;
-    if (temp.data[temp.len - 1] == '\\') {
-        temp.len -= 1;
-        temp.data[temp.len] = 0;
-    }
-    const handle = CreateFileW(temp.slice().ptr, 0x80, 7, null, 3, 0x02000000, null);
-    if (handle == invalid_handle or handle == null) return error.InvalidPath;
+    const handle = try openTestParent();
     defer _ = CloseHandle(handle);
     const parent = try canonicalHandlePath(handle);
     const root = try createPrivateRoot(&parent, token);
