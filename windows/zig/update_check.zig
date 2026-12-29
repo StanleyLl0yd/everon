@@ -1,7 +1,6 @@
 const std = @import("std");
 const a = @import("win32.zig");
 const protocol = @import("update_manifest.zig");
-const builtin = @import("builtin");
 const H = a.Handle;
 const w = a.w;
 const max_response = 512 * 1024;
@@ -170,11 +169,7 @@ pub const Payload = struct {
 // must independently reauthenticate the signed metadata and staged file.
 pub fn fetchPayload(offer: *const Offer, current: protocol.Version, cancel: *const std.atomic.Value(bool)) !Payload {
     const verified = try offer.authenticate(current);
-    const platform: protocol.Platform = switch (builtin.cpu.arch) {
-        .x86_64 => .windows_x64,
-        .aarch64 => .windows_arm64,
-        else => return error.UnsupportedArchitecture,
-    };
+    const platform = protocol.native_platform orelse return error.UnsupportedArchitecture;
     const asset = verified.assets[@backingInt(platform)];
     if (asset.size == 0 or asset.size > protocol.max_asset_bytes) return error.InvalidRelease;
     const name: [:0]const u16 = if (platform == .windows_arm64) w("Everon-arm64.exe") else w("Everon.exe");

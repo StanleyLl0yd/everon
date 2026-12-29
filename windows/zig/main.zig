@@ -406,11 +406,7 @@ const App = struct {
             .{ .id = 101, .text = l.get(lang, .UpdateReleasePage).ptr },
             .{ .id = a.IDCANCEL, .text = l.get(lang, .UpdateLater).ptr },
         };
-        const platform: manifest.Platform = switch (@import("builtin").cpu.arch) {
-            .x86_64 => .windows_x64,
-            .aarch64 => .windows_arm64,
-            else => unreachable,
-        };
+        const platform = manifest.native_platform orelse unreachable;
         var detail: a.Text = .{};
         appendVersion(&detail, current_version);
         detail.add(w(" → "));
