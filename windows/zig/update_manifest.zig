@@ -6,6 +6,11 @@ const w = a.w;
 pub const Version = [3]u16;
 pub const max_asset_bytes: u32 = 32 * 1024 * 1024;
 pub const Platform = enum { windows_x64, windows_arm64, macos_universal };
+pub const native_platform: ?Platform = switch (@import("builtin").cpu.arch) {
+    .x86_64 => .windows_x64,
+    .aarch64 => .windows_arm64,
+    else => null,
+};
 pub const Asset = struct { size: u32, sha256: [32]u8 };
 pub const Manifest = struct { version: Version, commit: [40]u8, assets: [3]Asset };
 

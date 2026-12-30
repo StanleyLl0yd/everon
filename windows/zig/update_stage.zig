@@ -1,5 +1,4 @@
 const std = @import("std");
-const builtin = @import("builtin");
 const a = @import("win32.zig");
 const update = @import("update_check.zig");
 const protocol = @import("update_manifest.zig");
@@ -310,11 +309,7 @@ pub const Stage = struct {
         const signature = try readBound(&signature_path, root.volume, 384);
         defer signature.deinit();
         const verified = try protocol.authenticatePinned(metadata.bytes, signature.bytes, current);
-        const platform: protocol.Platform = switch (builtin.cpu.arch) {
-            .x86_64 => .windows_x64,
-            .aarch64 => .windows_arm64,
-            else => return error.UnsupportedArchitecture,
-        };
+        const platform = protocol.native_platform orelse return error.UnsupportedArchitecture;
         const asset = verified.assets[@backingInt(platform)];
         const candidate = try readBound(&candidate_path, root.volume, asset.size);
         defer candidate.deinit();
@@ -343,11 +338,7 @@ pub const Stage = struct {
 // and payload/metadata must independently authenticate against the pinned key.
 pub fn prepare(offer: *const update.Offer, current: protocol.Version, payload: []const u8) !Stage {
     const verified = try offer.authenticate(current);
-    const platform: protocol.Platform = switch (builtin.cpu.arch) {
-        .x86_64 => .windows_x64,
-        .aarch64 => .windows_arm64,
-        else => return error.UnsupportedArchitecture,
-    };
+    const platform = protocol.native_platform orelse return error.UnsupportedArchitecture;
     const asset = verified.assets[@backingInt(platform)];
     if (!protocol.matchesAsset(payload, asset) or !protocol.validWindowsPayload(payload, platform)) return error.InvalidPayload;
     const token = try currentToken();
@@ -378,9 +369,7 @@ fn prepareFiles(stage: *Stage, offer: *const update.Offer, payload: []const u8, 
     try writeExclusive(&signature, &offer.signature, digest(&offer.signature));
 }
 
-test "private stage exclusive files verify readback and reject overwrite" {
-    const token = try currentToken();
-    defer _ = CloseHandle(token);
+fn openTestParent() !H {
     var temp: Path = .{};
     const n = GetTempPathW(temp.data.len, &temp.data);
     if (n == 0 or n >= temp.data.len) return error.InvalidPath;
@@ -389,9 +378,15 @@ test "private stage exclusive files verify readback and reject overwrite" {
         temp.len -= 1;
         temp.data[temp.len] = 0;
     }
-    // Normalize the fixture parent using the same final-path API as staging.
     const handle = CreateFileW(temp.slice().ptr, 0x80, 7, null, 3, 0x02000000, null);
     if (handle == invalid_handle or handle == null) return error.InvalidPath;
+    return handle;
+}
+
+test "private stage exclusive files verify readback and reject overwrite" {
+    const token = try currentToken();
+    defer _ = CloseHandle(token);
+    const handle = try openTestParent();
     defer _ = CloseHandle(handle);
     const parent = try canonicalHandlePath(handle);
     const root = try createPrivateRoot(&parent, token);
@@ -417,16 +412,7 @@ test "private stage exclusive files verify readback and reject overwrite" {
 test "native replacement keeps backup and rollback restores exact original bytes" {
     const token = try currentToken();
     defer _ = CloseHandle(token);
-    var temp: Path = .{};
-    const n = GetTempPathW(temp.data.len, &temp.data);
-    if (n == 0 or n >= temp.data.len) return error.InvalidPath;
-    temp.len = n;
-    if (temp.data[temp.len - 1] == '\\') {
-        temp.len -= 1;
-        temp.data[temp.len] = 0;
-    }
-    const handle = CreateFileW(temp.slice().ptr, 0x80, 7, null, 3, 0x02000000, null);
-    if (handle == invalid_handle or handle == null) return error.InvalidPath;
+    const handle = try openTestParent();
     defer _ = CloseHandle(handle);
     const parent = try canonicalHandlePath(handle);
     const root = try createPrivateRoot(&parent, token);
@@ -754,13 +740,7 @@ fn processStillAt(process: H, path: *const Path) bool {
     const actual = processPath(process) catch return false;
     return equalPath(actual.slice(), path.slice());
 }
-fn nativePlatform() protocol.Platform {
-    return switch (builtin.cpu.arch) {
-        .x86_64 => .windows_x64,
-        .aarch64 => .windows_arm64,
-        else => unreachable,
-    };
-}
+const native_platform = protocol.native_platform orelse unreachable;
 fn assetMatchesSnapshot(asset: protocol.Asset, file: FileSnapshot) bool {
     return asset.size == file.size and std.mem.eql(u8, &asset.sha256, &file.sha256);
 }
@@ -790,7 +770,7 @@ pub fn startHelper(stage: *const Stage, current: protocol.Version) !void {
     };
     const old = try readBound(&stage.original, stage.original_info.volume, protocol.max_asset_bytes);
     defer old.deinit();
-    if (!sameFile(old.info, stage.original_info) or !protocol.validWindowsPayload(old.bytes, nativePlatform())) return error.FileIdentity;
+    if (!sameFile(old.info, stage.original_info) or !protocol.validWindowsPayload(old.bytes, native_platform)) return error.FileIdentity;
     const helper = try stage.root.child(w("helper.exe"));
     try writeExclusive(&helper, old.bytes, digest(old.bytes));
     defer if (!authorized) {
@@ -890,7 +870,7 @@ pub fn runHelper(input: [6]H, current: protocol.Version) bool {
     const backup = stage.root.child(w("backup.exe")) catch return false;
     const rejected = stage.root.child(w("rejected.exe")) catch return false;
     const next = snapshot(&candidate, original_info.volume) catch return false;
-    if (!assetMatchesSnapshot(verified.assets[@backingInt(nativePlatform())], next)) return false;
+    if (!assetMatchesSnapshot(verified.assets[@backingInt(native_platform)], next)) return false;
     if (WaitForSingleObject(handles[3], 0) != 258 or WaitForSingleObject(handles[4], 0) != 258 or
         WaitForSingleObject(handles[5], 0) != 258) return false;
     defer _ = SetEvent(handles[5]);
@@ -901,7 +881,7 @@ pub fn runHelper(input: [6]H, current: protocol.Version) bool {
     defer if (!installed and may_recover and recoverOriginal(&stage.original, &backup, &rejected, old, next)) restartOriginal(&stage.original);
     const again = stage.reauthenticate(current) catch return false;
     if (!std.mem.eql(u16, &again.version, &verified.version) or !std.mem.eql(u8, &again.commit, &verified.commit) or
-        !assetMatchesSnapshot(again.assets[@backingInt(nativePlatform())], next)) return false;
+        !assetMatchesSnapshot(again.assets[@backingInt(native_platform)], next)) return false;
     unchangedFile(&stage.original, old) catch return false;
     unchangedFile(&candidate, next) catch return false;
     _ = CloseHandle(handles[1]);
@@ -929,10 +909,10 @@ fn verifiedInstalled(root: *const Path, original: *const Path, volume: u32, curr
     defer signature.deinit();
     const verified = protocol.authenticatePinned(metadata.bytes, signature.bytes, .{ 0, 0, 0 }) catch return false;
     if (!std.mem.eql(u16, &verified.version, &current)) return false;
-    const asset = verified.assets[@backingInt(nativePlatform())];
+    const asset = verified.assets[@backingInt(native_platform)];
     const installed = readBound(original, volume, asset.size) catch return false;
     defer installed.deinit();
-    return protocol.matchesAsset(installed.bytes, asset) and protocol.validWindowsPayload(installed.bytes, nativePlatform());
+    return protocol.matchesAsset(installed.bytes, asset) and protocol.validWindowsPayload(installed.bytes, native_platform);
 }
 pub fn validateReady(input: [4]H, current: protocol.Version) bool {
     const token = currentToken() catch return false;

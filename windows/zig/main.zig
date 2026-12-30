@@ -92,11 +92,11 @@ const key_errors = blk: {
         w("Falló el envío periódico de la tecla. Everon seguirá evitando la suspensión sin pulsaciones simuladas."),
     };
 };
+const current_version = manifest.parseVersion(l.version) catch unreachable;
 const UpdateResult = union(enum) { failure, current, available: update.Offer };
 var update_result: UpdateResult = .failure;
 fn updateWorker(hwnd: ?*anyopaque) callconv(.c) u32 {
-    const current = manifest.parseVersion(l.version) catch unreachable;
-    update_result = if (update.fetchVerified(current)) |found|
+    update_result = if (update.fetchVerified(current_version)) |found|
         if (found) |available| .{ .available = available } else .current
     else |_|
         .failure;
@@ -160,16 +160,15 @@ const Work = struct {
     completed_click: bool = false,
     fn run(raw: ?*anyopaque) callconv(.c) u32 {
         const self: *Work = @ptrCast(@alignCast(raw orelse return 1));
-        const current = manifest.parseVersion(l.version) catch unreachable;
         switch (self.phase) {
             .download => {
-                const payload = update.fetchPayload(&self.offer, current, &self.cancelled) catch return 1;
+                const payload = update.fetchPayload(&self.offer, current_version, &self.cancelled) catch return 1;
                 defer payload.deinit();
                 if (self.cancelled.load(.acquire)) return 1;
-                self.stage = install.prepare(&self.offer, current, payload.bytes()) catch return 1;
+                self.stage = install.prepare(&self.offer, current_version, payload.bytes()) catch return 1;
             },
             .authorize => {
-                install.startHelper(&self.stage.?, current) catch return 1;
+                install.startHelper(&self.stage.?, current_version) catch return 1;
                 self.authorized = true;
             },
         }
@@ -273,7 +272,7 @@ const App = struct {
         self.update_history = cfg.UpdateHistory.load(cfg.path);
         if (cfg.loadUpdateCache(cfg.path)) |bytes| {
             const cached = update.Offer.decode(&bytes);
-            if (cached.authenticate(manifest.parseVersion(l.version) catch unreachable)) |verified| {
+            if (cached.authenticate(current_version)) |verified| {
                 self.available_version = verified.version;
             } else |_| {
                 cfg.saveUpdateCache(cfg.path, null);
@@ -340,7 +339,7 @@ const App = struct {
                 text.add(l.get(self.settings.language, .UpdateCurrent));
             },
             .available => |signed_offer| {
-                const available = signed_offer.authenticate(manifest.parseVersion(l.version) catch unreachable) catch {
+                const available = signed_offer.authenticate(current_version) catch {
                     _ = self.update_history.save(cfg.path);
                     self.armUpdateCheck();
                     if (manual) self.notify(.UpdateFailed);
@@ -371,11 +370,10 @@ const App = struct {
         self.modal = true;
         if (offer) |signed_offer| {
             self.reviewUpdate(&text, signed_offer);
-            _ = self.finishDialog();
         } else {
             _ = a.MessageBoxW(self.hwnd, text.slice().ptr, w("Everon"), a.MB_ICONINFORMATION);
-            _ = self.finishDialog();
         }
+        _ = self.finishDialog();
     }
     fn notifyUpdateResult(self: *App, text: *const a.Text) void {
         const attempted = self.tray.added;
@@ -387,8 +385,7 @@ const App = struct {
         }
     }
     fn reviewUpdate(self: *App, text: *const a.Text, offer: update.Offer) void {
-        const current = manifest.parseVersion(l.version) catch unreachable;
-        const verified = offer.authenticate(current) catch return;
+        const verified = offer.authenticate(current_version) catch return;
         const lang = self.settings.language;
         self.installing = true;
         self.cancel(update_timer);
@@ -409,13 +406,9 @@ const App = struct {
             .{ .id = 101, .text = l.get(lang, .UpdateReleasePage).ptr },
             .{ .id = a.IDCANCEL, .text = l.get(lang, .UpdateLater).ptr },
         };
-        const platform: manifest.Platform = switch (@import("builtin").cpu.arch) {
-            .x86_64 => .windows_x64,
-            .aarch64 => .windows_arm64,
-            else => unreachable,
-        };
+        const platform = manifest.native_platform orelse unreachable;
         var detail: a.Text = .{};
-        appendVersion(&detail, current);
+        appendVersion(&detail, current_version);
         detail.add(w(" → "));
         appendVersion(&detail, verified.version);
         detail.add(w("\n"));
@@ -793,7 +786,7 @@ fn proc(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.c) isize {
     }
 }
 pub fn main() u8 {
-    const current = manifest.parseVersion(l.version) catch unreachable;
+    const current = current_version;
     const startup = install.startup();
     switch (startup) {
         .invalid => return 1,
