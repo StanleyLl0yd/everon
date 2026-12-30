@@ -7,6 +7,11 @@ All notable changes to Everon are documented in this file.
 
 ---
 
+## 3.3.7
+
+- Windows: simplified how Everon reads its built-in version and selects the x64 or ARM64 update.
+- macOS: consolidated timer persistence, update scheduling and dialog setup.
+
 ## 3.3.6
 
 - Windows: show a persistent native review for verified automatic updates when the desktop permits it, with a safe Later action and tray fallback.
